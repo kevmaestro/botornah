@@ -87,7 +87,7 @@ function asWorkersAiResult(text, usage) {
 export async function aiRoute(env, model, body, lim, o, viaWorkersAI) {
   const kind = (o && o.kind) || "other";
   const bg = !!(o && o.bg);
-  if (!enabled(env, kind)) return viaWorkersAI(env, model, body, lim);
+  if (!enabled(env, kind)) return cloudRun(env, model, body, lim, kind, viaWorkersAI);
   const db = env.DB1;
   const t0 = nowMs();
   let why = "";
@@ -143,7 +143,7 @@ export async function aiRoute(env, model, body, lim, o, viaWorkersAI) {
     why = "relay failed: " + String(e).slice(0, 160);
   }
   console.log("ai fallback", JSON.stringify({ kind, model, bg, why, waited: nowMs() - t0 }));
-  return viaWorkersAI(env, model, body, lim);
+  return cloudRun(env, model, body, lim, kind, viaWorkersAI);
 }
 
 // Routes used only by the poller on Bot or Nah's own AI server.
@@ -213,4 +213,154 @@ export async function relaySweep(env) {
   await ensureSchema(env.DB1);
   const r = await env.DB1.prepare("DELETE FROM ai_jobs WHERE created < ?").bind(nowMs() - 2 * 86400000).run();
   return "swept " + ((r.meta && r.meta.changes) || 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Budgets shared with every LoonStack Worker (Kevin, Oct 25 2026). AI order for Bot or Nah:
+//   1. own AI server (relay above)   2. Workers AI, hard stop at WAI_DAILY_LIMIT neurons per UTC day for the whole
+//   account   3. Kevin's Anthropic key (ANTHROPIC_API_KEY secret), kinds in ANTHROPIC_KINDS only, inside the
+//   $80/month cap shared by all LoonStack Workers. Counters: D1 "loonstack-ai-usage" (binding AI_USAGE), table ai_usage.
+//   No AI_USAGE binding = no Workers AI and no Anthropic (fail closed).
+const BUDGET = {
+  WAI_DAILY_LIMIT: 9000, ANTHROPIC_MODEL: "claude-haiku-5-5", ANTHROPIC_MONTHLY_CAP_USD: 80,
+  ANTHROPIC_SCOPE_DAILY_USD: 1, ANTHROPIC_DAILY_PER_SCOPE: 200, ANTHROPIC_KINDS: "reverse,kit",
+};
+const ANTHROPIC_USD = { "claude-haiku-5-5": [0.10, 0.50] };
+const bnum = (v, d) => { const n = Number(v); return v !== undefined && v !== "" && Number.isFinite(n) ? n : d; };
+const uDay = (t) => "d:" + new Date(t || nowMs()).toISOString().slice(0, 10);
+const uMonth = (t) => "m:" + new Date(t || nowMs()).toISOString().slice(0, 7);
+
+export function usageStore(env) {
+  const db = env && env.AI_USAGE;
+  if (!db) return null;
+  return {
+    async reserve(period, key, amount, limit) {
+      return !!(await db.prepare(
+        "INSERT INTO ai_usage (period, key, n, updated) SELECT ?1, ?2, ?3, ?5 WHERE ?3 <= ?4 " +
+        "ON CONFLICT(period, key) DO UPDATE SET n = n + excluded.n, updated = excluded.updated WHERE ai_usage.n + excluded.n <= ?4 RETURNING n"
+      ).bind(period, key, amount, limit, nowMs()).first());
+    },
+    async add(period, key, amount) {
+      await db.prepare("INSERT INTO ai_usage (period, key, n, updated) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(period, key) DO UPDATE SET n = n + excluded.n, updated = excluded.updated")
+        .bind(period, key, amount, nowMs()).run();
+    },
+    async get(period, key) {
+      const r = await db.prepare("SELECT n FROM ai_usage WHERE period = ?1 AND key = ?2").bind(period, key).first();
+      return r ? Number(r.n) : 0;
+    },
+  };
+}
+
+// Neurons used today by the whole account (all LoonStack Workers). Unknown = treat as full.
+export async function waiUsed(env) {
+  const u = usageStore(env);
+  if (!u) return Infinity;
+  try { return await u.get(uDay(), "wai"); } catch { return Infinity; }
+}
+
+function capError(msg) { const e = new Error("AI_CAP: " + msg + "; work carried to the next UTC day"); e.aiCap = true; return e; }
+
+// Workers AI with the shared hard stop: the call's worst case is reserved before it runs, then trued up.
+export async function waiRun(env, model, body, lim, cost) {
+  const u = usageStore(env);
+  if (!u) throw capError("no usage store");
+  const limit = Math.min(lim, bnum(env.WAI_DAILY_LIMIT, BUDGET.WAI_DAILY_LIMIT));
+  const inT = Math.ceil(JSON.stringify(body.messages || body.prompt || "").length / 3);
+  const est = Math.ceil(cost(model, inT, body.max_tokens || 2048));
+  const d = uDay();
+  if (!(await u.reserve(d, "wai", est, limit))) throw capError("daily Workers AI budget reached (limit " + limit + " neurons)");
+  let act = est;
+  try {
+    const r = await env.AI.run(model, body);
+    const us = r && (r.usage || (r.result && r.result.usage));
+    if (us && (us.prompt_tokens || us.completion_tokens)) act = Math.ceil(cost(model, us.prompt_tokens || inT, us.completion_tokens || 0));
+    return r;
+  } catch (e) {
+    act = Math.ceil(cost(model, inT, 0));
+    throw e;
+  } finally {
+    if (act !== est) {
+      await u.add(d, "wai", act - est).catch(() => {});
+    }
+    await u.add(d, "wai:botornah", act).catch(() => {});
+  }
+}
+
+// Kevin's Anthropic key, last resort. Returns a Workers AI shaped result, or null.
+export async function anthropicRun(env, kind, body, fetchFn) {
+  const u = usageStore(env);
+  const kinds = String(env.ANTHROPIC_KINDS || BUDGET.ANTHROPIC_KINDS).split(",").map((s) => s.trim());
+  if (!env.ANTHROPIC_API_KEY || !u || !(kinds.includes(kind) || kinds.includes("*"))) return null;
+  const f = fetchFn || fetch;
+  const model = env.ANTHROPIC_MODEL || BUDGET.ANTHROPIC_MODEL;
+  const rate = ANTHROPIC_USD[model] || [1, 5];
+  const msgs = Array.isArray(body.messages) ? body.messages : [{ role: "user", content: String(body.prompt || "") }];
+  const maxTokens = Math.min(Number(body.max_tokens) || 2048, 16000);
+  const est = (Math.ceil(JSON.stringify(msgs).length / 3) * rate[0] + maxTokens * rate[1]) / 1e6;
+  const d = uDay(), m = uMonth(), scope = "botornah";
+  if (!(await u.reserve(d, "anthropic_calls:" + scope, 1, bnum(env.ANTHROPIC_DAILY_PER_SCOPE, BUDGET.ANTHROPIC_DAILY_PER_SCOPE)))) return null;
+  if (!(await u.reserve(d, "anthropic_usd:" + scope, est, bnum(env.ANTHROPIC_SCOPE_DAILY_USD, BUDGET.ANTHROPIC_SCOPE_DAILY_USD)))) return null;
+  if (!(await u.reserve(m, "anthropic_usd", est, bnum(env.ANTHROPIC_MONTHLY_CAP_USD, BUDGET.ANTHROPIC_MONTHLY_CAP_USD)))) {
+    await u.add(d, "anthropic_usd:" + scope, -est).catch(() => {});
+    return null;
+  }
+  let cost = 0;
+  try {
+    const sys = msgs.filter((x) => x.role === "system" || x.role === "developer").map((x) => String(x.content)).join("\n\n");
+    const turns = msgs.filter((x) => x.role === "user" || x.role === "assistant").map((x) => ({ role: x.role, content: typeof x.content === "string" ? x.content : JSON.stringify(x.content) }));
+    const r = await f("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2026-10-21", "content-type": "application/json" },
+      body: JSON.stringify({ model, max_tokens: maxTokens, system: sys, messages: turns, thinking: { type: "disabled" }, output_config: { effort: "low" } }),
+      signal: AbortSignal.timeout(120000),
+    });
+    if (!r.ok) { console.log("ai anthropic", JSON.stringify({ kind, status: r.status })); return null; }
+    const j = await r.json();
+    const us = j.usage || {};
+    cost = (((us.input_tokens || 0) + (us.cache_read_input_tokens || 0) + (us.cache_creation_input_tokens || 0)) * rate[0] + (us.output_tokens || 0) * rate[1]) / 1e6;
+    const text = (j.content || []).filter((x) => x.type === "text").map((x) => x.text).join("").trim();
+    if (!text) return null;
+    console.log("ai anthropic", JSON.stringify({ kind, model, usd: Math.round(cost * 1e5) / 1e5 }));
+    return { ...asWorkersAiResult(text, { prompt_tokens: us.input_tokens || 0, completion_tokens: us.output_tokens || 0 }), __via: "anthropic" };
+  } catch {
+    return null;
+  } finally {
+    await u.add(m, "anthropic_usd", cost - est).catch(() => {});
+    await u.add(d, "anthropic_usd:" + scope, cost - est).catch(() => {});
+    if (cost) await u.add(m, "anthropic_usd:" + scope, cost).catch(() => {});
+  }
+}
+
+// Workers AI, then Anthropic when Workers AI is capped or failing.
+export async function cloudRun(env, model, body, lim, kind, viaWorkersAI, fetchFn) {
+  try {
+    return await viaWorkersAI(env, model, body, lim);
+  } catch (e) {
+    const a = await anthropicRun(env, kind, body, fetchFn).catch(() => null);
+    if (a) return a;
+    throw e;
+  }
+}
+
+// From the cron: one email to Kevin when this month's Anthropic spend (all LoonStack Workers) reaches 80% and 100%.
+export async function budgetAlerts(env, send) {
+  const u = usageStore(env);
+  if (!u) return "off";
+  const cap = bnum(env.ANTHROPIC_MONTHLY_CAP_USD, BUDGET.ANTHROPIC_MONTHLY_CAP_USD);
+  const m = uMonth(), spent = await u.get(m, "anthropic_usd");
+  const out = [];
+  for (const [p, at] of [[80, cap * 0.8], [100, cap * 0.995]]) {
+    if (cap > 0 && spent >= at && (await u.reserve(m, "alert" + p, 1, 1))) {
+      const ok = await send({
+        to: env.BUDGET_ALERT_TO || "kevin@loonstack.com",
+        subject: `LoonStack AI: Anthropic spend at ${p}% of $${cap} (${m.slice(2)})`,
+        text: `Anthropic spend this month (CRM AI, site chatbots and Bot or Nah together): $${spent.toFixed(2)} of the $${cap} cap.\n` +
+          (p === 100 ? "The cap is reached: AI that needs Claude is paused until the 1st (UTC). Chatbots now show the phone and contact form.\n" : "At 100% Claude stops until the 1st (UTC).\n") +
+          "Local model and the Workers AI free tier keep working. See: npx wrangler d1 execute loonstack-ai-usage --remote --command \"SELECT * FROM ai_usage WHERE period = '" + m + "'\"",
+      });
+      if (!ok) await u.add(m, "alert" + p, -1).catch(() => {}); // try again next run
+      out.push(p + (ok ? " sent" : " failed"));
+    }
+  }
+  return { spent: Math.round(spent * 100) / 100, cap, alerts: out };
 }
