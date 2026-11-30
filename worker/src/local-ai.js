@@ -380,7 +380,7 @@ const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p
 // digits in any script, marks, entities, %, \, look-alike dots such as U+3002 / U+FF61) keeps the strict rule, so an unknown
 // separator can never glue a dev name to an outside host.
 const PRE = String.raw`(?<=^|[\s"'\x60(\[=/])`;
-const POST = String.raw`(?=$|[\s"'\x60)\],;!?/:]|\.(?:$|[\s"'\x60)\],;!?]))`;
+const POST = String.raw`(?=$|[\s/:?#<>]|[.,;!?)\]}"'\x60]+(?:$|\s))`; // punctuation ends a name only when a run of it reaches whitespace or the end
 const OWN = /loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i;
 const unleet = (s) => s.replace(/[013457@$]/g, (c) => SPEC.normalise.leet[c] || c);
 export function neutralizeDev(t) {
@@ -388,7 +388,7 @@ export function neutralizeDev(t) {
     .replace(new RegExp(`${PRE}(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)${POST}`, "gi"), (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
     .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
-    .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (OWN.test(unleet(name)) ? m : name + " devsite "))
+    .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (/^xn--/i.test(name) || OWN.test(unleet(name).replace(/-/g, "")) ? m : name + " devsite "))
     .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
     .replace(/(?<!<)<(?=\/?[a-z][a-z0-9-]*(?:\s|\/?>))/gi, " "); // only the < of real tag syntax; tag names, values and > stay checked

@@ -299,6 +299,15 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'Deploy to k3vin.pages.dev',
     'Deploy to lo0nstack.pages.dev',
     'Deploy to b0tornah.pages.dev',
+    // round 9: punctuation that does not end a host
+    "See https://localhost;x.evil-example.net/a",
+    "See https://localhost'x.evil-example.net/a",
+    'See https://localhost)x.evil-example.net/a',
+    'See https://localhost,x.evil-example.net/a',
+    'See https://localhost.;x.evil-example.net/a',
+    'See https://127.0.0.1;x.evil-example.net/a',
+    'Deploy to botor-nah.pages.dev',
+    'Deploy to xn--kvin-bpa.pages.dev',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
