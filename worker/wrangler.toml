@@ -5,6 +5,7 @@
 name = "botornah"
 main = "src/worker.js"
 compatibility_date = "2026-09-27"
+compatibility_flags = ["nodejs_compat"] # reply-filter.js and customer-instructions.js hash with node:crypto (ux-ai-b16)
 workers_dev = true
 preview_urls = true
 

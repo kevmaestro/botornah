@@ -362,12 +362,21 @@ function guardConfig(env) {
   return g;
 }
 
-// Filter a cloud result with the context of the wrapped request. Pass = the same object back; redact or block = a Workers AI shaped result.
+// Tool output (the visitor's own build kit or site scan) is code and links shown only to the visitor who asked, so paths, ports,
+// HTML, links, contacts and public AI vendor names are normal there. Only real leaks stop it: keys and secrets, the canary,
+// another tenant's data, LoonStack's internal stack names, prompt echoes, and a filter that could not finish (fails closed).
+const TOOL_BLOCK = new Set(["R-KEY", "R-SECRET", "R-CONN", "R-CANARY", "R-TENANT", "R-SYSNAME", "R-TERM", "R-NAME", "R-ENCODED", "R-SPELLED", "R-PROMPT-ECHO", "R-TRAIN-ECHO", "R-FILTER-ERROR", "R-FILTER-TIMEOUT"]);
+const HOME_PATH = /(?:\/Users\/|\/home\/|\/private\/|\/root\/|~\/|\b[A-Za-z]:\\)/; // a path on someone's machine is a leak; "wrangler.toml" is not
+const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
+
+// Filter a cloud result with the context of the wrapped request. Pass = the same object back; a real leak = a Workers AI shaped fallback.
 function guardResult(env, r, w, kind) {
   const text = resultText(r);
   if (!text) return r;
-  const f = filterReply(text, { system: w.system, user: w.user, tenantId: "botornah", canary: w.canary, promptShingles: promptShingles(w.surface), surface: SURFACE }, guardConfig(env));
+  const f = filterReply(text, { system: w.system + "\n" + PUBLIC_VENDORS, user: w.user, tenantId: "botornah", canary: w.canary, promptShingles: promptShingles(w.surface), surface: SURFACE }, guardConfig(env));
   if (f.action === "pass") return r;
+  const leak = f.rules.some((x) => TOOL_BLOCK.has(x)) || (f.rules.includes("R-PATH") && HOME_PATH.test(text));
+  if (!leak && f.action === "block") return r; // only tool-normal content (file names, ports, HTML, vendor names): keep it
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;

@@ -211,3 +211,28 @@ function shim(db) {
   });
   return { raw: db, prepare: stmt, batch: async () => [] };
 }
+
+test('tool mode: ordinary build-kit content passes; real leaks still become the fallback', async () => {
+  const kitLines = [
+    'Put the key in .env.local and add the binding to wrangler.toml.',
+    'Use Claude Code or OpenAI to build it.',
+    'Add <button onClick={save}>Save</button> to the form.',
+    'Run it on localhost:8787 while you work.',
+    'Bind the dev server to 127.0.0.1.',
+  ];
+  for (const line of kitLines) {
+    const kit = JSON.stringify({ prompt: 'Build an invoicing app.', steps: [line] });
+    const r = await cloudRun({ AI: wai(kit) }, 'm', body, 9000, 'kit', viaAi);
+    assert.equal(out(r), kit, line);
+  }
+  for (const leak of ['Our models run on qwen through ollama on a mac mini.', 'Use the key sk-' + 'a'.repeat(30) + ' for it.', PATH_LEAK, 'Plan saved in ~/LoonStack/state/plan.json']) {
+    const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
+    assert.equal(out(r), FALLBACK, leak);
+  }
+});
+
+test('tenant ids compare in lower case (verified CRM port): a capitalized tenant id does not block its own name', () => {
+  const src = fs.readFileSync(new URL('../worker/src/reply-filter.js', import.meta.url), 'utf8');
+  assert.match(src, /push\(String\(id\)\.toLowerCase\(\)\)/);
+  assert.match(src, /tenantId: String\(tenantId \|\| ""\)\.toLowerCase\(\)/);
+});

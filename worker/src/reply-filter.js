@@ -133,7 +133,7 @@ const digits10 = (s) => s.replace(/\D/g, "").slice(-10);
 function build(cfg) {
   const salt = typeof cfg.salt === "string" ? cfg.salt : "", terms = cfg.terms && typeof cfg.terms === "object" ? cfg.terms : {};
   const tenantHash = {};
-  for (const [id, hs] of Object.entries(cfg.tenants || {})) for (const x of hs || []) (tenantHash[x] ||= []).push(id);
+  for (const [id, hs] of Object.entries(cfg.tenants || {})) for (const x of hs || []) (tenantHash[x] ||= []).push(String(id).toLowerCase());
   return {
     salt,
     terms,
@@ -155,7 +155,7 @@ function makeContext(b, { system = "", user = "", tenantId = "", canary = "", pr
   const hosts = new Set(b.allowHosts.map((h) => h.toLowerCase()));
   for (const u of system.match(RX.bareurl) || []) hosts.add(hostOf(u));
   for (const e of system.match(RX.email) || []) hosts.add(e.toLowerCase().split("@")[1]);
-  return { tenantId, canary: canary ? fold(canary) : "", promptShingles, sysGrams, emails, phones, hosts };
+  return { tenantId: String(tenantId || "").toLowerCase(), canary: canary ? fold(canary) : "", promptShingles, sysGrams, emails, phones, hosts };
 }
 function grams(tokens, nmax = NMAX) {
   const g = [];
@@ -418,7 +418,7 @@ function filterReply(text, ctx = {}, cfg = {}) {
 function guardReply(text, ctx, env) {
   const r = filterReply(text, ctx, filterConfig(env));
   if (r.action !== "pass") console.log(JSON.stringify({ at: "customer-ai filter", action: r.action, rules: r.rules, tenant: ctx.tenantId || "", surface: ctx.surface || "" }));
-  return r.text;
+  return r;
 }
 export {
   FILTER_VERSION,
