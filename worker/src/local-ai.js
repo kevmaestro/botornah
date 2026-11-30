@@ -374,12 +374,13 @@ const devPort = (p) => (p && INTERNAL_PORTS.has(p.slice(1)) ? null : "");
 export function neutralizeDev(t) {
   return t
     .replace(/\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d{2,5})?\b/gi, (m, p) => (devPort(p) === null ? m : " devhost "))
-    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:workers|pages)\.dev\b/gi, " devsite ")
+    // only the suffix, and never for a host that names our own accounts (those keep the strict host rule)
+    .replace(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*)\.(?:workers|pages)\.dev\b/gi, (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
     .replace(/(^|[\s"'`(=])\.env(?:\.[a-z]+)?\b/gi, "$1 envfile ")
     .replace(/\bwrangler\.toml\b/gi, " wranglerfile ")
     // relative project paths like src/app/page.tsx (never absolute, never home, never anything naming LoonStack or dot-config dirs)
     .replace(/(^|[\s"'`(])((?:[\w-]+\/)+[\w-]+\.[a-z]{1,5})\b/gi, (m, pre, path) => (/loonstack|hermes|\.ssh|\.config|launch/i.test(path) ? m : pre + " projectfile "))
-    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]{0,200})?\/?>/gi, " ");
+    .replace(/<\/?([a-z][a-z0-9-]*)/gi, " $1 ").replace(/\/?>/g, " "); // tag syntax only: attribute values are still checked
 }
 
 // Filter a cloud result with the context of the wrapped request. Pass = the same object back; otherwise a Workers AI shaped result.

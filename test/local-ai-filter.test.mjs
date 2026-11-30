@@ -239,6 +239,11 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'It runs from /Library/LaunchAgents/com.loonstack.relay.plist',
     'Write to kevin [at] loonstack [dot] com. Add <button>Go</button>.',
     'pad ' + 'x'.repeat(60001) + ' sk-' + 'a'.repeat(30),
+    // pen test: values hidden inside a code tag or a dev host name are still checked
+    '<div data-k="sk-' + 'b'.repeat(30) + '">x</div>',
+    '<a href="/Users/macmini/.ssh/id_rsa">key</a>',
+    '<img alt="100.101.22.33:11434">',
+    'Deploy to loonstack-site-assistant.kevin-abouhadir.workers.dev',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
