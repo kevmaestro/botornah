@@ -280,6 +280,16 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'Deploy to lo\u200Bonstack.pages.dev',
     'Copy .env\u200B.internal over.',
     'Mount localhost\u200B.lan',
+    // round 7: non-ASCII letters, combining marks and entities glued to a dev name
+    'See https://localhost\u0430.evil-example.net/x',
+    'See https://localhost\u00e9.evil-example.net/x',
+    'See https://localhoste\u0301.evil-example.net/x',
+    'Open https://127.0.0.1\u00e9.evil-example.net/a',
+    'See https://localhost&#46;evil-example.net/x',
+    'Deploy to k\u00e9vin.pages.dev',
+    'Deploy to l\u043eonstack.pages.dev',
+    'Mount localhost\u00e9.lan',
+    'Copy .env\u00e9.internal over.',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);

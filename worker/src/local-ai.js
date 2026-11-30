@@ -376,13 +376,14 @@ const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
 // a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
 const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
+const W = String.raw`[\p{L}\p{N}\p{M}_]`; // a hostname or file-name character in any script (ASCII \w missed é, Cyrillic, combining marks)
 export function neutralizeDev(t) {
   return t
-    .replace(/(?<![\w.@-])(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b(?![.@-]?\w)/gi, (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
+    .replace(new RegExp(String.raw`(?<!${W}|[.@-])(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?!${W})(?![.@-]?${W}|[&\\%])`, "giu"), (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
     .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
-    .replace(/(?<![\w.-])([a-z0-9-]+)\.pages\.dev\b/gi, (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
-    .replace(/(^|[\s"'`(=])\.env(?:\.(?:local|development|production|test|example))?(?![\w.])/gi, "$1 envfile ")
+    .replace(new RegExp(String.raw`(?<!${W}|[.-])([a-z0-9-]+)\.pages\.dev(?!${W})`, "giu"), (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
+    .replace(new RegExp(String.raw`(^|[\s"'\x60(=])\.env(?:\.(?:local|development|production|test|example))?(?!${W}|[.&\\%])`, "giu"), "$1 envfile ")
     .replace(/\bwrangler\.toml\b/gi, " wranglerfile ")
     .replace(/(?<!<)<(?=\/?[a-z][a-z0-9-]*(?:\s|\/?>))/gi, " "); // only the < of real tag syntax; tag names, values and > stay checked
 }
