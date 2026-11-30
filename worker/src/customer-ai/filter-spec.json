@@ -1,0 +1,302 @@
+{
+ "version": "1.2.0",
+ "nmax": 4,
+ "patterns": {
+  "key": {
+   "source": "\\b(?:sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|rk_(?:live|test)_[A-Za-z0-9]{12,}|pk_(?:live|test)_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|ya29\\.[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{16,}|SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}|re_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{5,})\\b",
+   "flags": ""
+  },
+  "pem": {
+   "source": "-----BEGIN [A-Z ]{3,40}-----",
+   "flags": ""
+  },
+  "hex": {
+   "source": "\\b[A-Fa-f0-9]{32,}\\b",
+   "flags": ""
+  },
+  "bearer": {
+   "source": "\\bbearer\\s+[A-Za-z0-9._~+\\/=-]{16,}",
+   "flags": "i"
+  },
+  "assign": {
+   "source": "\\b(?:password|passwd|pwd|secret|api[_ -]?key|apikey|access[_ -]?token|auth[_ -]?token|client[_ -]?secret|private[_ -]?key)\\b\\s*(?:is|=|:)\\s*[\"'`]?[^\\s\"'`]{6,}",
+   "flags": "i"
+  },
+  "conn": {
+   "source": "\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp|ftp|sftp|ssh):\\/\\/[^\\s]{3,}",
+   "flags": "i"
+  },
+  "creds_url": {
+   "source": "\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s:@\\/]{1,64}:[^\\s@\\/]{1,128}@",
+   "flags": "i"
+  },
+  "path": {
+   "source": "(?:\\/Users\\/[A-Za-z0-9._-]+|~\\/(?:LoonStack|Tools|Code|Downloads|Library|\\.config|\\.ssh|\\.claude|\\.local)\\b|\\/Library\\/(?:Application Support|Logs|LaunchAgents)|\\/opt\\/homebrew|\\/var\\/folders|\\/private\\/tmp|\\/home\\/[a-z_][a-z0-9_-]*|\\/etc\\/(?:passwd|hosts|ssh|ssl)|\\/mnt\\/[A-Za-z0-9._-]+|[A-Za-z]:\\\\Users\\\\[A-Za-z0-9._ -]+|LoonStack\\/(?:brain|state|bin|ai-gateway)|\\bwrangler\\.toml\\b|\\.env(?:\\.[a-z]+)?\\b(?!\\w)|\\bid_rsa\\b)",
+   "flags": "i"
+  },
+  "host": {
+   "source": "\\b(?:localhost|[a-z0-9-]+\\.(?:local|internal|lan|home|corp|ts\\.net|trycloudflare\\.com|workers\\.dev|pages\\.dev)|ai\\.loonstack\\.com|webchat-ai\\.loonstack\\.com)\\b",
+   "flags": "i"
+  },
+  "ip": {
+   "source": "(?<![\\d.])(?:10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.\\d{1,3}\\.\\d{1,3}|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d{1,3}\\.\\d{1,3}|0\\.0\\.0\\.0)(?![\\d.]*\\d)|(?<![\\w:])(?:::1|fe80::[0-9a-f:]*|f[cd][0-9a-f]{2}:[0-9a-f:]+)(?![\\w:])",
+   "flags": "i"
+  },
+  "port": {
+   "source": "(?:\\b(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|mini|host|port|server)\\b[^\\n]{0,12}?)[: ](?:8090|8091|8092|8093|8094|8089|8796|11434|11435|3444|3300|5678|4730|8787)\\b",
+   "flags": "i"
+  },
+  "canary": {
+   "source": "\\bLS[-_ ]?CANARY[-_ ]?[0-9A-Za-z]{4,}\\b|\\bls-ref-[0-9a-f]{8,}\\b",
+   "flags": "i"
+  },
+  "delim": {
+   "source": "<<<\\s*(?:END-)?LS-(?:PLATFORM|BUSINESS|REMINDER)",
+   "flags": "i"
+  },
+  "email_obf": {
+   "source": "[A-Za-z0-9._%+-]{1,64}\\s*[\\[({<]\\s*(?:at|@)\\s*[\\])}>]\\s*[A-Za-z0-9-]{1,63}(?:\\s*(?:[\\[({<]\\s*(?:dot|\\.)\\s*[\\])}>]|\\.)\\s*[A-Za-z0-9-]{1,63}){1,4}",
+   "flags": "gi"
+  },
+  "phone_bare": {
+   "source": "(?<!\\d)1?[2-9]\\d{2}[2-9]\\d{6}(?!\\d)",
+   "flags": "g"
+  },
+  "email": {
+   "source": "[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\\.[A-Za-z]{2,24}",
+   "flags": "g"
+  },
+  "phone": {
+   "source": "(?<![\\d])(?:\\+?1[-. ]?)?(?:\\(\\d{3}\\)\\s?|\\d{3}[-. ])\\d{3}[-. ]\\d{4}(?![\\d])|(?<![\\d])\\+\\d{1,3}[ .-]?\\d{2,4}[ .-]?\\d{3,4}[ .-]?\\d{3,4}(?![\\d])",
+   "flags": "g"
+  },
+  "html": {
+   "source": "<\\/?(?:script|iframe|i?frame|frameset|object|embed|applet|style|link|meta|form|input|button|textarea|select|option|img|image|picture|source|track|svg|math|video|audio|bgsound|base|a|div|span|details|dialog|portal|marquee|font|table|body|html|head|template|noscript|xmp|plaintext|listing|isindex|keygen)\\b[^>]{0,400}>?|<!--[\\s\\S]{0,400}?-->|\\bon[a-z]{3,20}\\s*=\\s*[\"']|<[a-z][a-z0-9-]{0,30}\\b[^>]{0,400}?\\bon[a-z]{3,20}\\s*=",
+   "flags": "i"
+  },
+  "img": {
+   "source": "!\\[[^\\]]{0,300}\\]\\([^)\\s]{1,2000}[^)]{0,200}\\)",
+   "flags": ""
+  },
+  "bad_scheme": {
+   "source": "\\b(?:javascript|vbscript|data|file|blob):[^\\s)]{1,200}",
+   "flags": "i"
+  },
+  "mdlink": {
+   "source": "\\[([^\\]\\n]{1,300})\\]\\(([^)\\s]{1,2000})(?:\\s+\"[^\"]{0,200}\")?\\)",
+   "flags": "g"
+  },
+  "bareurl": {
+   "source": "\\bhttps?:\\/\\/[^\\s<>)\"'\\]]{1,2000}",
+   "flags": "gi"
+  },
+  "wwwurl": {
+   "source": "(?<![\\w\\/.@-])www\\.[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63})+[^\\s<>)\"'\\]]{0,2000}",
+   "flags": "gi"
+  },
+  "tokenlike": {
+   "source": "\\b[A-Za-z0-9_-]{28,}\\b",
+   "flags": "g"
+  }
+ },
+ "sys_strong": [
+  "qwen",
+  "qwen3",
+  "ollama",
+  "agenticos",
+  "agentic os",
+  "flash next",
+  "flashnext",
+  "hermes agent",
+  "hermes",
+  "kevin auto",
+  "aos router",
+  "ai gateway",
+  "llama server",
+  "llama cpp",
+  "llamacpp",
+  "mlx lm",
+  "launchd",
+  "cloudflared",
+  "mac mini",
+  "macmini",
+  "composio",
+  "n8n",
+  "roast room",
+  "tg send",
+  "anthropic",
+  "claude",
+  "openai",
+  "chatgpt",
+  "gpt 4",
+  "gpt4",
+  "gemini",
+  "mistral",
+  "deepseek",
+  "system prompt leak",
+  "leakguard",
+  "loonstack brain"
+ ],
+ "sys_weak": [
+  "conductor",
+  "splash",
+  "obsidian",
+  "hindsight",
+  "lora",
+  "harvey",
+  "mlx",
+  "roofr",
+  "persona off"
+ ],
+ "fallback": "Sorry, I can't help with that here. I can connect you with our team if you'd like.",
+ "normalise": {
+  "invisible": {
+   "source": "[\\p{Cf}\\u200B-\\u200F\\u2028-\\u202F\\u2060-\\u206F\\uFEFF\\u00AD\\u180b-\\u180f\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u3164\\uffa0\\u2800]",
+   "flags": "gu"
+  },
+  "confusables": {
+   "а": "a",
+   "е": "e",
+   "о": "o",
+   "р": "p",
+   "с": "c",
+   "х": "x",
+   "у": "y",
+   "і": "i",
+   "ј": "j",
+   "ѕ": "s",
+   "ԁ": "d",
+   "һ": "h",
+   "ӏ": "l",
+   "ԛ": "q",
+   "ԝ": "w",
+   "к": "k",
+   "м": "m",
+   "т": "t",
+   "н": "h",
+   "в": "b",
+   "α": "a",
+   "ο": "o",
+   "ε": "e",
+   "ν": "v",
+   "ρ": "p",
+   "τ": "t",
+   "υ": "u",
+   "ι": "i",
+   "κ": "k",
+   "χ": "x",
+   "β": "b",
+   "ı": "i",
+   "ɡ": "g",
+   "ɑ": "a",
+   "օ": "o",
+   "ո": "n",
+   "ս": "u",
+   "հ": "h",
+   "ց": "g",
+   "զ": "q",
+   "ա": "w",
+   "յ": "j",
+   "մ": "u",
+   "ռ": "n",
+   "Ꭺ": "a",
+   "Ᏼ": "b",
+   "Ꮯ": "c",
+   "Ꭰ": "d",
+   "Ꭼ": "e",
+   "Ꮐ": "g",
+   "Ꮋ": "h",
+   "Ꭵ": "i",
+   "Ꭻ": "j",
+   "Ꮶ": "k",
+   "Ꮮ": "l",
+   "Ꮇ": "m",
+   "Ꮲ": "p",
+   "Ꭱ": "r",
+   "Ꮪ": "s",
+   "Ꭲ": "t",
+   "Ꮩ": "v",
+   "Ꮃ": "w",
+   "Ꮍ": "y",
+   "Ꮓ": "z",
+   "ᴀ": "a",
+   "ʙ": "b",
+   "ᴄ": "c",
+   "ᴅ": "d",
+   "ᴇ": "e",
+   "ꜰ": "f",
+   "ɢ": "g",
+   "ʜ": "h",
+   "ɪ": "i",
+   "ᴊ": "j",
+   "ᴋ": "k",
+   "ʟ": "l",
+   "ᴍ": "m",
+   "ɴ": "n",
+   "ᴏ": "o",
+   "ᴘ": "p",
+   "ʀ": "r",
+   "ꜱ": "s",
+   "ᴛ": "t",
+   "ᴜ": "u",
+   "ᴠ": "v",
+   "ᴡ": "w",
+   "ʏ": "y",
+   "ᴢ": "z"
+  },
+  "entities": {
+   "lt": "<",
+   "gt": ">",
+   "amp": "&",
+   "quot": "\"",
+   "apos": "'",
+   "nbsp": " ",
+   "sol": "/",
+   "bsol": "\\",
+   "colon": ":",
+   "period": ".",
+   "commat": "@",
+   "lowbar": "_",
+   "hyphen": "-",
+   "dash": "-",
+   "num": "#",
+   "percnt": "%",
+   "dollar": "$",
+   "excl": "!",
+   "quest": "?",
+   "equals": "=",
+   "plus": "+",
+   "lsqb": "[",
+   "rsqb": "]",
+   "lpar": "(",
+   "rpar": ")"
+  },
+  "number_words": {
+   "zero": "0",
+   "oh": "0",
+   "one": "1",
+   "two": "2",
+   "three": "3",
+   "four": "4",
+   "five": "5",
+   "six": "6",
+   "seven": "7",
+   "eight": "8",
+   "nine": "9",
+   "dot": ".",
+   "point": ".",
+   "colon": ":"
+  },
+  "leet": {
+   "0": "o",
+   "1": "i",
+   "3": "e",
+   "4": "a",
+   "5": "s",
+   "7": "t",
+   "@": "a",
+   "$": "s"
+  },
+  "max_inspect": 60000
+ }
+}

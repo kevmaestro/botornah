@@ -11,6 +11,13 @@
 //   1. stop the poller on the server   -> the next call goes straight to Workers AI
 //   2. `wrangler secret delete AI_RELAY_KEY` -> relay disabled, routes return 404
 //   3. `wrangler rollback <previous version id>`
+//
+// Safety layer (Kevin Nov 24: nothing of his may reach a customer from ANY model): relay answers pass through the AI gateway, which
+// filters them. The Worker's own tiers (Workers AI, Anthropic) do not, so for /reverse and the Build Kit cloudRun() wraps the
+// messages in the platform rules (surface botornah_tool) and runs the reply filter before the answer is stored or returned.
+
+import { filterConfig, filterReply } from "./reply-filter.js";
+import { applyCustomerInstructions, promptShingles } from "./customer-instructions.js";
 
 const DEFAULTS = {
   // How long a job may sit unclaimed before we give up and use Workers AI.
@@ -331,15 +338,54 @@ export async function anthropicRun(env, kind, body, fetchFn) {
   }
 }
 
-// Workers AI, then Anthropic when Workers AI is capped or failing.
-export async function cloudRun(env, model, body, lim, kind, viaWorkersAI, fetchFn) {
-  try {
-    return await viaWorkersAI(env, model, body, lim);
-  } catch (e) {
-    const a = await anthropicRun(env, kind, body, fetchFn).catch(() => null);
-    if (a) return a;
-    throw e;
+// The text a Workers AI / Anthropic / relay result carries, in the shapes the callers read.
+function resultText(r) {
+  if (typeof r === "string") return r;
+  const out = r?.response ?? r?.result?.response ?? r?.choices?.[0]?.message?.content ?? r?.result?.choices?.[0]?.message?.content;
+  return typeof out === "string" ? out : out == null ? "" : JSON.stringify(out);
+}
+
+// Kinds whose cloud output is wrapped and filtered (the /reverse scan and the Build Kit, both shown to customers).
+const GUARDED_KINDS = ["reverse", "kit"];
+const SURFACE = "botornah_tool";
+const guarded = new WeakMap();
+// The filter secret's config plus this site's own host and address: botornah.com (and the loonstack.com default) and hello@botornah.com are the site's own.
+function guardConfig(env) {
+  const base = filterConfig(env);
+  let g = guarded.get(base);
+  if (!g) {
+    const hosts = [...new Set([...(base.allow?.hosts || ["loonstack.com"]), "botornah.com"])];
+    const emails = [...new Set([...(base.allow?.emails || []), "hello@botornah.com"])];
+    g = { ...base, allow: { ...base.allow, hosts, emails } };
+    guarded.set(base, g);
   }
+  return g;
+}
+
+// Filter a cloud result with the context of the wrapped request. Pass = the same object back; redact or block = a Workers AI shaped result.
+function guardResult(env, r, w, kind) {
+  const text = resultText(r);
+  if (!text) return r;
+  const f = filterReply(text, { system: w.system, user: w.user, tenantId: "botornah", canary: w.canary, promptShingles: promptShingles(w.surface), surface: SURFACE }, guardConfig(env));
+  if (f.action === "pass") return r;
+  console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
+  const out = asWorkersAiResult(f.text, r && r.usage);
+  if (r && r.__via) out.__via = r.__via; else delete out.__via;
+  return out;
+}
+
+// Workers AI, then Anthropic when Workers AI is capped or failing. Guarded kinds get the platform rules around their messages and a filtered answer.
+export async function cloudRun(env, model, body, lim, kind, viaWorkersAI, fetchFn) {
+  const w = GUARDED_KINDS.includes(kind) && Array.isArray(body && body.messages) ? applyCustomerInstructions(body.messages, SURFACE) : null;
+  const b = w ? { ...body, messages: w.messages } : body;
+  let r;
+  try {
+    r = await viaWorkersAI(env, model, b, lim);
+  } catch (e) {
+    r = await anthropicRun(env, kind, b, fetchFn).catch(() => null);
+    if (!r) throw e;
+  }
+  return w ? guardResult(env, r, w, kind) : r;
 }
 
 // From the cron: one email to Kevin when this month's Anthropic spend (all LoonStack Workers) reaches 80% and 100%.
