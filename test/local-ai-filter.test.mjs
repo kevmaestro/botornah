@@ -264,6 +264,13 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'Open localhost on 5678 for the flows.',
     'Serve 0.0.0.0 at 8090.',
     'Copy .env.internal to the server.',
+    // round 5: ports in other encodings, loopback-prefixed outside hosts, one-label workers.dev
+    'Open localhost:\uFF15\uFF16\uFF17\uFF18 now.',
+    'Open localhost:56\u200B78 now.',
+    'Use localhost on five six seven eight.',
+    'Bind 0.0.0.0 to eight zero nine zero.',
+    'See https://localhost.evil-example.net/x',
+    'Deploy to kab-dev.workers.dev',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);

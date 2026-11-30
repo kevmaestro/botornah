@@ -377,10 +377,10 @@ const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude,
 const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
 export function neutralizeDev(t) {
   return t
-    .replace(/\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b/gi, (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
+    .replace(/(?<![\w.@-])(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b(?![.@-]?\w)/gi, (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
     .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
-    // one-label hosts only (invoicer.pages.dev); account hosts like app.someone.workers.dev keep the strict host rule
-    .replace(/(?<![\w.-])([a-z0-9-]+)\.(?:workers|pages)\.dev\b/gi, (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
+    // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
+    .replace(/(?<![\w.-])([a-z0-9-]+)\.pages\.dev\b/gi, (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
     .replace(/(^|[\s"'`(=])\.env(?:\.(?:local|development|production|test|example))?(?![\w.])/gi, "$1 envfile ")
     .replace(/\bwrangler\.toml\b/gi, " wranglerfile ")
     .replace(/(?<!<)<(?=\/?[a-z][a-z0-9-]*(?:\s|\/?>))/gi, " "); // only the < of real tag syntax; tag names, values and > stay checked
@@ -395,7 +395,9 @@ function guardResult(env, r, w, kind) {
   const f = filterReply(text, ctx, cfg);
   if (f.action === "pass") return r;
   // keep the original only when every rule that fired is a dev-content rule AND the neutralized copy passes the full filter
-  if (f.rules.every((x) => DEV_RULES.has(x)) && filterReply(neutralizeDev(text), ctx, cfg).action === "pass") return r;
+  // the port rule is relaxed only when 8787 (wrangler dev) is the one port it found, in any encoding the filter reads
+  const otherPort = f.rules.includes("R-PORT") && filterReply(text.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT");
+  if (!otherPort && f.rules.every((x) => DEV_RULES.has(x)) && filterReply(neutralizeDev(text), ctx, cfg).action === "pass") return r;
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;
