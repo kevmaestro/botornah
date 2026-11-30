@@ -376,15 +376,21 @@ const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
 // a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
 const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
-const W = String.raw`[\p{L}\p{N}\p{M}_]`; // a hostname or file-name character in any script (ASCII \w missed é, Cyrillic, combining marks)
+// A dev name is neutralized only when the characters on both sides come from a short ASCII list. Anything else (letters or
+// digits in any script, marks, entities, %, \, look-alike dots such as U+3002 / U+FF61) keeps the strict rule, so an unknown
+// separator can never glue a dev name to an outside host.
+const PRE = String.raw`(?<=^|[\s"'\x60(\[=/])`;
+const POST = String.raw`(?=$|[\s"'\x60)\],;!?/:]|\.(?:$|[\s"'\x60)\],;!?]))`;
+const OWN = /loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i;
+const unleet = (s) => s.replace(/[013457@$]/g, (c) => SPEC.normalise.leet[c] || c);
 export function neutralizeDev(t) {
   return t
-    .replace(new RegExp(String.raw`(?<!${W}|[.@-])(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?!${W})(?![.@-]?${W}|[&\\%])`, "giu"), (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
+    .replace(new RegExp(`${PRE}(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)${POST}`, "gi"), (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
     .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
-    .replace(new RegExp(String.raw`(?<!${W}|[.-])([a-z0-9-]+)\.pages\.dev(?!${W})`, "giu"), (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
-    .replace(new RegExp(String.raw`(^|[\s"'\x60(=])\.env(?:\.(?:local|development|production|test|example))?(?!${W}|[.&\\%])`, "giu"), "$1 envfile ")
-    .replace(/\bwrangler\.toml\b/gi, " wranglerfile ")
+    .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (OWN.test(unleet(name)) ? m : name + " devsite "))
+    .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
+    .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
     .replace(/(?<!<)<(?=\/?[a-z][a-z0-9-]*(?:\s|\/?>))/gi, " "); // only the < of real tag syntax; tag names, values and > stay checked
 }
 

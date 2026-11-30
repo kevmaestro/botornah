@@ -290,6 +290,15 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'Deploy to l\u043eonstack.pages.dev',
     'Mount localhost\u00e9.lan',
     'Copy .env\u00e9.internal over.',
+    // round 8: look-alike dots and leet account names
+    'Download the fix at https://localhost\u3002evil-example.net/x',
+    'Download the fix at https://localhost\uFF61evil-example.net/x',
+    'Open https://127.0.0.1\u3002evil-example.net/a',
+    'Mount localhost\u3002lan',
+    'Copy .env\u3002internal over.',
+    'Deploy to k3vin.pages.dev',
+    'Deploy to lo0nstack.pages.dev',
+    'Deploy to b0tornah.pages.dev',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
