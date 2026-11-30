@@ -403,27 +403,48 @@ const LAYOUT_TAGS = "div|section|span|p|h[1-6]|ul|ol|li|header|footer|main|nav|a
 // tags that load, run or post, CSS url()/@import, script schemes, and links with no scheme:// (//host, https:/host, https:\host).
 const UNSAFE_CODE = [
   /\b(?:src|srcset|href|xlink:href|action|formaction|data|poster|background|content|ping|manifest|codebase|cite|style)\s*=/i,
-  /\bon[a-z]{3,20}\s*=\s*(?!\{\s*[A-Za-z_$][\w$.]*\s*\})/i,
+  /\bon[a-z]{3,20}\s*=\s*(?!\{\s*[A-Za-z_$][\w$.]*\s*\}(?=[\s\/>]|$))/i,
   /<\s*\/?\s*(?:script|base|meta|form|i?frame|object|embed|link|style|svg|math|img|image|a|video|audio|source|track|template|portal|applet)\b/i,
   /url\s*\(|@import|\b(?:javascript|vbscript|data)\s*:/i,
-  /(?:^|[^:\w\/])\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
+  /(?:^|[^:\w\/\\])[\/\\]{2}[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
+  /\b(?:https?|ftps?|wss?):(?![\/\\])[a-z0-9-]+\.[a-z]/i,
+  /image-set\s*\(/i,
   /\b[a-z][a-z0-9+.-]*:(?:\/(?!\/)|\\)/i,
 ];
 export const unsafeCode = (t) => UNSAFE_CODE.some((rx) => rx.test(t));
-// What the callers store: the JSON string values (keys too) plus any text around the JSON, so the filter reads decoded strings
-// (escapes such as \u002d or \/ cannot hide a key or a link). Not JSON: the text with its JSON escapes decoded.
-export function storedText(t) {
-  const a = t.search(/[{[]/), b = Math.max(t.lastIndexOf("}"), t.lastIndexOf("]"));
-  if (a >= 0 && b > a) {
-    try {
-      const vals = [];
-      const walk = (v) => { if (typeof v === "string") vals.push(v); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) vals.push(k); walk(x); } };
-      walk(JSON.parse(t.slice(a, b + 1)));
-      return [t.slice(0, a), ...vals, t.slice(b + 1)].join("\n");
-    } catch { /* not strict JSON: decode escapes below */ }
+// What the callers store: they read the text from the first { to the last } with JSON.parse, else with rvLooseJson (worker.js:
+// inside strings a raw CR is dropped and raw newlines/tabs become escapes, trailing commas go). This returns the string values
+// (keys too) plus the text around the object, so the filter reads the decoded strings (escapes such as - or \/ and a CR
+// splitting a token cannot hide a key or a link). Nothing parses: the text with its JSON escapes decoded and CRs dropped.
+function looseJson(t) {
+  let o = "", q = false, e = false;
+  for (const c of t) {
+    if (q) {
+      if (e) { o += c; e = false; continue; }
+      if (c === "\\") { o += c; e = true; continue; }
+      if (c === '"') { q = false; o += c; continue; }
+      if (c === "\n") { o += "\\n"; continue; }
+      if (c === "\r") continue;
+      if (c === "\t") { o += "\\t"; continue; }
+      o += c;
+    } else { if (c === '"') q = true; o += c; }
   }
-  const E = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
-  return t.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g, (m, h, c) => (h ? String.fromCharCode(parseInt(h, 16)) : E[c] ?? c));
+  return JSON.parse(o.replace(/,\s*([}\]])/g, "$1"));
+}
+export function storedText(t) {
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) {
+    let v;
+    try { v = JSON.parse(t.slice(a, b + 1)); } catch { try { v = looseJson(t.slice(a, b + 1)); } catch { v = undefined; } }
+    if (v !== undefined) {
+      const vals = [];
+      const walk = (x) => { if (typeof x === "string") vals.push(x); else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y); } };
+      walk(v);
+      return [t.slice(0, a), ...vals, t.slice(b + 1)].join("\n");
+    }
+  }
+  const E = { b: "\b", f: "\f", n: "\n", r: "", t: "\t" };
+  return t.replace(/\r/g, "").replace(/\\(?:u([0-9a-fA-F]{4})|(["\\\/bfnrt]))/g, (m, h, c) => (h ? String.fromCharCode(parseInt(h, 16)) : E[c] ?? c));
 }
 export function neutralizeDev(t) {
   return t
@@ -455,7 +476,10 @@ function guardResult(env, r, w, kind) {
   const devOnly = (t, f) => f.action === "pass" || (f.rules.every((x) => DEV_RULES.has(x)) && !(f.rules.includes("R-PORT") && filterReply(t.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT")));
   const folded = stored.normalize("NFKC").replace(INVISIBLE, "");
   if (forms.every((t, i) => devOnly(t, fs[i]) && devLinksOnly(t)) && [stored, folded].every((t) => !unsafeCode(t) && devLinksOnly(t) && filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
-  const f = fs[0].action !== "pass" ? fs[0] : { action: "block", rules: fs[1].rules, text: SPEC.fallback };   // raw passed, stored did not: the fallback sentence
+  // the raw verdict applies only when what the callers would store from it passes too (a redaction must not leave an escaped
+  // leak behind); otherwise the fallback sentence
+  const f0 = fs[0].action !== "pass" ? fs[0] : null;
+  const f = f0 && (f0.action === "block" || filterReply(storedText(f0.text), ctx, cfg).action === "pass") ? f0 : { action: "block", rules: [...new Set(fs.flatMap((x) => x.rules || []))], text: SPEC.fallback };
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;
