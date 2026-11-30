@@ -371,16 +371,19 @@ function guardConfig(env) {
 import SPEC from "./customer-ai/filter-spec.json" with { type: "json" };
 // the filter spec's own internal-port list, minus 8787 (wrangler dev's default, which kits name); a test keeps the two in step
 export const INTERNAL_PORTS = new Set((SPEC.patterns.port.source.match(/\(\?:((?:\d+\|)+\d+)\)\\b$/) || ["", ""])[1].split("|").filter((p) => p && p !== "8787"));
+const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-IP"]); // the copy still checks every non-loopback IP
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
-const devPort = (p) => (p && INTERNAL_PORTS.has(p.slice(1)) ? null : "");
+// a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
+const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
 export function neutralizeDev(t) {
   return t
-    .replace(/\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d{2,5})?\b/gi, (m, p) => (devPort(p) === null ? m : " devhost "))
+    .replace(/\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b/gi, (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
+    .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
     // one-label hosts only (invoicer.pages.dev); account hosts like app.someone.workers.dev keep the strict host rule
     .replace(/(?<![\w.-])([a-z0-9-]+)\.(?:workers|pages)\.dev\b/gi, (m, name) => (/loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i.test(name) ? m : name + " devsite "))
-    .replace(/(^|[\s"'`(=])\.env(?:\.[a-z]+)?\b/gi, "$1 envfile ")
+    .replace(/(^|[\s"'`(=])\.env(?:\.(?:local|development|production|test|example))?(?![\w.])/gi, "$1 envfile ")
     .replace(/\bwrangler\.toml\b/gi, " wranglerfile ")
-    .replace(/(?<!<)<\/?([a-z][a-z0-9-]*)/gi, " $1 ").replace(/\/?>/g, " "); // tag syntax only: attribute values are still checked
+    .replace(/(?<!<)<(?=\/?[a-z][a-z0-9-]*(?:\s|\/?>))/gi, " "); // only the < of real tag syntax; tag names, values and > stay checked
 }
 
 // Filter a cloud result with the context of the wrapped request. Pass = the same object back; otherwise a Workers AI shaped result.
@@ -391,7 +394,8 @@ function guardResult(env, r, w, kind) {
   const cfg = guardConfig(env);
   const f = filterReply(text, ctx, cfg);
   if (f.action === "pass") return r;
-  if (filterReply(neutralizeDev(text), ctx, cfg).action === "pass") return r; // only harmless dev forms tripped it: keep the original
+  // keep the original only when every rule that fired is a dev-content rule AND the neutralized copy passes the full filter
+  if (f.rules.every((x) => DEV_RULES.has(x)) && filterReply(neutralizeDev(text), ctx, cfg).action === "pass") return r;
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;

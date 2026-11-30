@@ -252,6 +252,18 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'Open localhost:5678 for the flows.',
     'Call 127.0.0.1:11435 next.',
     'Push to relay.kab-dev.workers.dev',
+    // round 4: autolink and angle-bracket forms, ports written after a word, odd .env names
+    'Token <ghp_' + 'd'.repeat(36) + '>',
+    'Use <sk_live_' + 'e'.repeat(24) + '> for payments.',
+    'Connect to <postgres://u:pw@db/app>',
+    'Open <javascript:alert(1)>',
+    'Write to <jane@acme.com> and add <button>Go</button>.',
+    'Mount <nas.lan> and <relay.ts.net>',
+    'Logs in </private/tmp/relay.log>',
+    'Docs at <https://evil.example.org/x> and <div>x</div>',
+    'Open localhost on 5678 for the flows.',
+    'Serve 0.0.0.0 at 8090.',
+    'Copy .env.internal to the server.',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
