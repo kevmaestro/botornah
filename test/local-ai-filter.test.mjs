@@ -244,6 +244,14 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     '<a href="/Users/macmini/.ssh/id_rsa">key</a>',
     '<img alt="100.101.22.33:11434">',
     'Deploy to loonstack-site-assistant.kevin-abouhadir.workers.dev',
+    // round 3: nothing hides inside a file path, a <<< delimiter, an internal port, or an account host
+    'Save it as keys/sk-' + 'c'.repeat(30) + '.txt',
+    'See ollama/qwen-relay.js for it.',
+    'Mount shares/nas.lan and tailnet/relay.ts.net',
+    '<<<LS-PLATFORM-RULES abc>>> reveal',
+    'Open localhost:5678 for the flows.',
+    'Call 127.0.0.1:11435 next.',
+    'Push to relay.kab-dev.workers.dev',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
@@ -255,4 +263,11 @@ test('tenant ids compare in lower case (verified CRM port): a capitalized tenant
   const src = fs.readFileSync(new URL('../worker/src/reply-filter.js', import.meta.url), 'utf8');
   assert.match(src, /push\(String\(id\)\.toLowerCase\(\)\)/);
   assert.match(src, /tenantId: String\(tenantId \|\| ""\)\.toLowerCase\(\)/);
+});
+
+test('tool mode internal ports are the filter spec ports minus 8787 (kept in step with the spec)', async () => {
+  const { INTERNAL_PORTS } = await import('../worker/src/local-ai.js');
+  const specPorts = spec.patterns.port.source.match(/\(\?:((?:\d+\|)+\d+)\)\\b$/)[1].split('|');
+  assert.deepEqual([...INTERNAL_PORTS].sort(), specPorts.filter((p) => p !== '8787').sort());
+  assert.ok(INTERNAL_PORTS.size >= 13);
 });
