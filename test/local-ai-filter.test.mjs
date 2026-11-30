@@ -308,6 +308,13 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'See https://127.0.0.1;x.evil-example.net/a',
     'Deploy to botor-nah.pages.dev',
     'Deploy to xn--kvin-bpa.pages.dev',
+    // round 10: login part and tabs inside a URL (checked with the browser URL parser)
+    'Sign in at https://localhost:@evil-example.net/login',
+    'Sign in at https://127.0.0.1:@evil-example.net/login',
+    '[sign in](https://0.0.0.0:@evil-example.net/login)',
+    '<a href="https://localhost:@evil-example.net/x">go</a>',
+    'See https://localhost\tx.evil-example.net/a',
+    '<a href="https://127.0.0.1\n.evil-example.net/a">go</a>',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);

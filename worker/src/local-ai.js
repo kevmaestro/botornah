@@ -383,6 +383,21 @@ const PRE = String.raw`(?<=^|[\s"'\x60(\[=/])`;
 const POST = String.raw`(?=$|[\s/:?#<>]|[.,;!?)\]}"'\x60]+(?:$|\s))`; // punctuation ends a name only when a run of it reaches whitespace or the end
 const OWN = /loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i;
 const unleet = (s) => s.replace(/[013457@$]/g, (c) => SPEC.normalise.leet[c] || c);
+// Every link must resolve, with the same URL parser browsers use, to a loopback host or a one-label pages.dev host that is not
+// ours, with no login part. Checked as written and with tabs and line breaks removed (browsers strip them from URLs).
+const LOOP = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
+export function devLinksOnly(t) {
+  for (const s of [t, t.replace(/[\t\r\n]/g, "")]) {
+    for (const m of s.match(/[a-z][a-z0-9+.-]*:\/\/[^\s<>"'\x60)\]]*/gi) || []) {
+      let u;
+      try { u = new URL(m); } catch { return false; }
+      if (u.username || u.password || /@/.test(m)) return false;
+      const h = u.hostname.toLowerCase(), one = /^([a-z0-9-]+)\.pages\.dev$/.exec(h);
+      if (!LOOP.has(h) && !(one && !/^xn--/.test(one[1]) && !OWN.test(unleet(one[1]).replace(/-/g, "")))) return false;
+    }
+  }
+  return true;
+}
 export function neutralizeDev(t) {
   return t
     .replace(new RegExp(`${PRE}(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)${POST}`, "gi"), (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
@@ -407,7 +422,7 @@ function guardResult(env, r, w, kind) {
   const otherPort = f.rules.includes("R-PORT") && filterReply(text.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT");
   // the filter also reads an NFKC copy without invisible characters, so the neutralized copy must pass in both forms
   const folded = text.normalize("NFKC").replace(INVISIBLE, "");
-  if (!otherPort && f.rules.every((x) => DEV_RULES.has(x)) && [text, folded].every((t) => filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
+  if (!otherPort && f.rules.every((x) => DEV_RULES.has(x)) && [text, folded].every((t) => devLinksOnly(t) && filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;
