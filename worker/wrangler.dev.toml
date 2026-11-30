@@ -6,6 +6,7 @@
 name = "botornah"
 main = "dev/entry.js"
 compatibility_date = "2026-09-27"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = true
 

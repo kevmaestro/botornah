@@ -383,20 +383,47 @@ const PRE = String.raw`(?<=^|[\s"'\x60(\[=/])`;
 const POST = String.raw`(?=$|[\s/:?#<>]|[.,;!?)\]}"'\x60]+(?:$|\s))`; // punctuation ends a name only when a run of it reaches whitespace or the end
 const OWN = /loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i;
 const unleet = (s) => s.replace(/[013457@$]/g, (c) => SPEC.normalise.leet[c] || c);
-// Every link must resolve, with the same URL parser browsers use, to a loopback host or a one-label pages.dev host that is not
-// ours, with no login part. Checked as written and with tabs and line breaks removed (browsers strip them from URLs).
-const LOOP = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
+// Every link must resolve, with the same URL parser browsers use, to a loopback host, with no login part (sentence punctuation
+// after a link is not part of it). Checked as written and with tabs and line breaks removed (browsers strip them from URLs).
+const LOOP = new Set(["localhost", "127.0.0.1", "0.0.0.0"]);
 export function devLinksOnly(t) {
-  for (const s of [t, t.replace(/[\t\r\n]/g, "")]) {
-    for (const m of s.match(/[a-z][a-z0-9+.-]*:\/\/[^\s<>"'\x60)\]]*/gi) || []) {
+  const glued = t.replace(/[\t\r\n]/g, "");
+  for (const s of [t, glued]) {
+    for (const raw of s.match(/[a-z][a-z0-9+.-]*:\/\/[^\s<>"'\x60)\]]*/gi) || []) {
+      const m = raw.replace(/[.,;:!?]+$/, "");
       let u;
-      try { u = new URL(m); } catch { return false; }
-      if (u.username || u.password || /@/.test(m)) return false;
-      const h = u.hostname.toLowerCase(), one = /^([a-z0-9-]+)\.pages\.dev$/.exec(h);
-      if (!LOOP.has(h) && !(one && !/^xn--/.test(one[1]) && !OWN.test(unleet(one[1]).replace(/-/g, "")))) return false;
+      try { u = new URL(m); } catch { if (s === glued && s !== t) continue; return false; }   // glued text a browser cannot parse is no link
+      if (u.username || u.password || /@/.test(m) || !LOOP.has(u.hostname.toLowerCase())) return false;
     }
   }
   return true;
+}
+const LAYOUT_TAGS = "div|section|span|p|h[1-6]|ul|ol|li|header|footer|main|nav|article|aside|button|label|input|textarea|select|option|table|thead|tbody|tr|td|th|strong|em|b|i|small|code|pre|br|hr";
+// Tool mode never relaxes text that can load or send something: URL-carrying attributes, event handlers (a JSX {name} is fine),
+// tags that load, run or post, CSS url()/@import, script schemes, and links with no scheme:// (//host, https:/host, https:\host).
+const UNSAFE_CODE = [
+  /\b(?:src|srcset|href|xlink:href|action|formaction|data|poster|background|content|ping|manifest|codebase|cite|style)\s*=/i,
+  /\bon[a-z]{3,20}\s*=\s*(?!\{\s*[A-Za-z_$][\w$.]*\s*\})/i,
+  /<\s*\/?\s*(?:script|base|meta|form|i?frame|object|embed|link|style|svg|math|img|image|a|video|audio|source|track|template|portal|applet)\b/i,
+  /url\s*\(|@import|\b(?:javascript|vbscript|data)\s*:/i,
+  /(?:^|[^:\w\/])\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
+  /\b[a-z][a-z0-9+.-]*:(?:\/(?!\/)|\\)/i,
+];
+export const unsafeCode = (t) => UNSAFE_CODE.some((rx) => rx.test(t));
+// What the callers store: the JSON string values (keys too) plus any text around the JSON, so the filter reads decoded strings
+// (escapes such as \u002d or \/ cannot hide a key or a link). Not JSON: the text with its JSON escapes decoded.
+export function storedText(t) {
+  const a = t.search(/[{[]/), b = Math.max(t.lastIndexOf("}"), t.lastIndexOf("]"));
+  if (a >= 0 && b > a) {
+    try {
+      const vals = [];
+      const walk = (v) => { if (typeof v === "string") vals.push(v); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) vals.push(k); walk(x); } };
+      walk(JSON.parse(t.slice(a, b + 1)));
+      return [t.slice(0, a), ...vals, t.slice(b + 1)].join("\n");
+    } catch { /* not strict JSON: decode escapes below */ }
+  }
+  const E = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+  return t.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g, (m, h, c) => (h ? String.fromCharCode(parseInt(h, 16)) : E[c] ?? c));
 }
 export function neutralizeDev(t) {
   return t
@@ -406,7 +433,8 @@ export function neutralizeDev(t) {
     .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (/^xn--/i.test(name) || OWN.test(unleet(name).replace(/-/g, "")) ? m : name + " devsite "))
     .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
-    .replace(/(?<!<)<(?=\/?[a-z][a-z0-9-]*(?:\s|\/?>))/gi, " "); // only the < of real tag syntax; tag names, values and > stay checked
+    // only the < of a short list of layout tags (tags that load or send anything keep R-HTML; see UNSAFE_CODE)
+    .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS})(?:\\s|\\/?>))`, "gi"), " ");
 }
 
 // Filter a cloud result with the context of the wrapped request. Pass = the same object back; otherwise a Workers AI shaped result.
@@ -415,14 +443,19 @@ function guardResult(env, r, w, kind) {
   if (!text) return r;
   const ctx = { system: w.system + "\n" + PUBLIC_VENDORS, user: w.user, tenantId: "botornah", canary: w.canary, promptShingles: promptShingles(w.surface), surface: SURFACE };
   const cfg = guardConfig(env);
-  const f = filterReply(text, ctx, cfg);
-  if (f.action === "pass") return r;
-  // keep the original only when every rule that fired is a dev-content rule AND the neutralized copy passes the full filter
-  // the port rule is relaxed only when 8787 (wrangler dev) is the one port it found, in any encoding the filter reads
-  const otherPort = f.rules.includes("R-PORT") && filterReply(text.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT");
-  // the filter also reads an NFKC copy without invisible characters, so the neutralized copy must pass in both forms
-  const folded = text.normalize("NFKC").replace(INVISIBLE, "");
-  if (!otherPort && f.rules.every((x) => DEV_RULES.has(x)) && [text, folded].every((t) => devLinksOnly(t) && filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
+  // both the raw model text and what the callers store (decoded JSON strings) must pass
+  const stored = storedText(text);
+  const forms = stored === text ? [text] : [text, stored];
+  const fs = forms.map((t) => filterReply(t, ctx, cfg));
+  if (fs.every((f) => f.action === "pass")) return r;
+  // Tool mode keeps the original only when, in every form, every rule that fired is a dev-content rule, the port rule found no port
+  // but 8787 (wrangler dev) and every link is loopback; and the stored text (unsafeCode reads it there: raw JSON escapes such as
+  // ":\n" are not code) loads or sends nothing and, with the dev names neutralized, passes the full filter as written and in the
+  // NFKC/no-invisible form the filter also reads.
+  const devOnly = (t, f) => f.action === "pass" || (f.rules.every((x) => DEV_RULES.has(x)) && !(f.rules.includes("R-PORT") && filterReply(t.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT")));
+  const folded = stored.normalize("NFKC").replace(INVISIBLE, "");
+  if (forms.every((t, i) => devOnly(t, fs[i]) && devLinksOnly(t)) && [stored, folded].every((t) => !unsafeCode(t) && devLinksOnly(t) && filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
+  const f = fs[0].action !== "pass" ? fs[0] : { action: "block", rules: fs[1].rules, text: SPEC.fallback };   // raw passed, stored did not: the fallback sentence
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;
