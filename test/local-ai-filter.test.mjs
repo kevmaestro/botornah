@@ -212,22 +212,37 @@ function shim(db) {
   return { raw: db, prepare: stmt, batch: async () => [] };
 }
 
-test('tool mode: ordinary build-kit content passes; real leaks still become the fallback', async () => {
+test('tool mode: ordinary build-kit content passes; real leaks still become the fallback (fails closed)', async () => {
   const kitLines = [
     'Put the key in .env.local and add the binding to wrangler.toml.',
     'Use Claude Code or OpenAI to build it.',
     'Add <button onClick={save}>Save</button> to the form.',
     'Run it on localhost:8787 while you work.',
     'Bind the dev server to 127.0.0.1.',
+    'Edit src/app/page.tsx and deploy to invoicer.pages.dev.',
   ];
   for (const line of kitLines) {
     const kit = JSON.stringify({ prompt: 'Build an invoicing app.', steps: [line] });
     const r = await cloudRun({ AI: wai(kit) }, 'm', body, 9000, 'kit', viaAi);
     assert.equal(out(r), kit, line);
   }
-  for (const leak of ['Our models run on qwen through ollama on a mac mini.', 'Use the key sk-' + 'a'.repeat(30) + ' for it.', PATH_LEAK, 'Plan saved in ~/LoonStack/state/plan.json']) {
+  const leaks = [
+    'Our models run on qwen through ollama on a mac mini.',
+    'Use the key sk-' + 'a'.repeat(30) + ' for it.',
+    PATH_LEAK,
+    'Plan saved in ~/LoonStack/state/plan.json',
+    'Call 100.101.22.33:8091 for the model.',
+    'The model listens on 192.168.1.20 port 11434.',
+    'Point it at localhost:11434.',
+    'Send it to https://ai.loonstack.com/v1/chat',
+    'Reach the box at relay.tail1234.ts.net',
+    'It runs from /Library/LaunchAgents/com.loonstack.relay.plist',
+    'Write to kevin [at] loonstack [dot] com. Add <button>Go</button>.',
+    'pad ' + 'x'.repeat(60001) + ' sk-' + 'a'.repeat(30),
+  ];
+  for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);
-    assert.equal(out(r), FALLBACK, leak);
+    assert.equal(out(r), FALLBACK, leak.slice(0, 80));
   }
 });
 
