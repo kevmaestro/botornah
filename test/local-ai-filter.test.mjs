@@ -271,6 +271,15 @@ test('tool mode: ordinary build-kit content passes; real leaks still become the 
     'Bind 0.0.0.0 to eight zero nine zero.',
     'See https://localhost.evil-example.net/x',
     'Deploy to kab-dev.workers.dev',
+    // round 6: invisible characters and fullwidth dots the filter folds but the neutralizer would not
+    'See https://localhost\u200B.evil-example.net/x',
+    'See https://localhost\u00AD.evil-example.net/x',
+    'See https://localhost\uFF0Eevil-example.net/x',
+    'Open https://0.0.0.0\u200B.evil-example.net/a',
+    'Deploy to kev\u200Bin.pages.dev',
+    'Deploy to lo\u200Bonstack.pages.dev',
+    'Copy .env\u200B.internal over.',
+    'Mount localhost\u200B.lan',
   ];
   for (const leak of leaks) {
     const r = await cloudRun({ AI: wai(JSON.stringify({ steps: [leak] })) }, 'm', body, 9000, 'kit', viaAi);

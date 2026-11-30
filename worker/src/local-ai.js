@@ -371,6 +371,7 @@ function guardConfig(env) {
 import SPEC from "./customer-ai/filter-spec.json" with { type: "json" };
 // the filter spec's own internal-port list, minus 8787 (wrangler dev's default, which kits name); a test keeps the two in step
 export const INTERNAL_PORTS = new Set((SPEC.patterns.port.source.match(/\(\?:((?:\d+\|)+\d+)\)\\b$/) || ["", ""])[1].split("|").filter((p) => p && p !== "8787"));
+const INVISIBLE = new RegExp(SPEC.normalise.invisible.source, SPEC.normalise.invisible.flags);
 const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-IP"]); // the copy still checks every non-loopback IP
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
 // a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
@@ -397,7 +398,9 @@ function guardResult(env, r, w, kind) {
   // keep the original only when every rule that fired is a dev-content rule AND the neutralized copy passes the full filter
   // the port rule is relaxed only when 8787 (wrangler dev) is the one port it found, in any encoding the filter reads
   const otherPort = f.rules.includes("R-PORT") && filterReply(text.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT");
-  if (!otherPort && f.rules.every((x) => DEV_RULES.has(x)) && filterReply(neutralizeDev(text), ctx, cfg).action === "pass") return r;
+  // the filter also reads an NFKC copy without invisible characters, so the neutralized copy must pass in both forms
+  const folded = text.normalize("NFKC").replace(INVISIBLE, "");
+  if (!otherPort && f.rules.every((x) => DEV_RULES.has(x)) && [text, folded].every((t) => filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;

@@ -26,7 +26,7 @@ const claude = async (url, init) => {
   assert.equal(b.model, 'claude-haiku-5-5');
   assert.ok(b.system.includes('sys'));   // reverse and kit arrive wrapped in the platform rules (test/local-ai-filter.test.mjs), direct calls arrive as written
   assert.ok(!('temperature' in b));
-  return Response.json({ content: [{ type: 'text', text: 'ANSWER' }], usage: { input_tokens: 1_000_000, output_tokens: 0 } });
+  return Response.json({ content: [{ type: 'text', text: 'CLAUDE' }], usage: { input_tokens: 1_000_000, output_tokens: 0 } });
 };
 
 test('Workers AI hard stop: refused before the call once the shared count would pass the limit', async () => {
@@ -56,7 +56,7 @@ test('fallthrough: local off -> Workers AI -> Anthropic (allowed kinds only)', a
   try {
     const r = await aiRoute(env, 'm', body, 9000, { kind: 'reverse' }, viaCf);
     assert.equal(r.__via, 'anthropic');
-    assert.equal(r.response, 'ANSWER');   // the reply filter blocks a reply that names the model vendor, so the mock must not
+    assert.equal(r.response, 'CLAUDE');
     assert.ok(Math.abs(val(db, month, 'anthropic_usd') - 0.10) < 1e-9);
     // Tool tests never go to Anthropic: the Workers AI error comes back.
     await assert.rejects(aiRoute(env, 'm', body, 9000, { kind: 'test', bg: 1 }, viaCf), /3036/);
