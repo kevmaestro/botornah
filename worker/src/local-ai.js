@@ -380,7 +380,7 @@ const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p
 // digits in any script, marks, entities, %, \, look-alike dots such as U+3002 / U+FF61) keeps the strict rule, so an unknown
 // separator can never glue a dev name to an outside host.
 const PRE = String.raw`(?<=^|[\s"'\x60(\[=/])`;
-const POST = String.raw`(?=$|[\s/:?#<>]|[.,;!?)\]}"'\x60]+(?:$|\s))`; // punctuation ends a name only when a run of it reaches whitespace or the end
+const POST = String.raw`(?=$|[\s/:?#<>]|[.,;:!?)\]}"'\x60]+(?:$|\s))`; // punctuation ends a name only when a run of it reaches whitespace or the end
 const OWN = /loonstack|kevin|abouhadir|botornah|mac-?mini|hermes|qwen/i;
 const unleet = (s) => s.replace(/[013457@$]/g, (c) => SPEC.normalise.leet[c] || c);
 // Every link must resolve, with the same URL parser browsers use, to a loopback host, with no login part (sentence punctuation
@@ -411,11 +411,19 @@ const UNSAFE_CODE = [
   /image-set\s*\(/i,
   /\b[a-z][a-z0-9+.-]*:(?:\/(?!\/)|\\)/i,
 ];
-export const unsafeCode = (t) => UNSAFE_CODE.some((rx) => rx.test(t));
+// also read with JS string escapes undone ("\\x2f\\x2fhost", "/\\\\host" in code), since kits are code
+const unJs = (t) => t.replace(/\\x([0-9a-f]{2})|\\u\{?([0-9a-f]{4,5})\}?|\\(.)/gi, (m, x, u, c) => (x || u ? String.fromCodePoint(parseInt(x || u, 16)) : c));
+// and with numeric HTML entities decoded (&#x2F;&#x2F;host becomes //host inside an attribute)
+const unEnt = (t) => t.replace(/&#(x[0-9a-f]{1,6}|\d{1,7});?/gi, (m, n) => { const c = n[0] === "x" || n[0] === "X" ? parseInt(n.slice(1), 16) : Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : m; });
+export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => UNSAFE_CODE.some((rx) => rx.test(s)));
 // What the callers store: they read the text from the first { to the last } with JSON.parse, else with rvLooseJson (worker.js:
 // inside strings a raw CR is dropped and raw newlines/tabs become escapes, trailing commas go). This returns the string values
 // (keys too) plus the text around the object, so the filter reads the decoded strings (escapes such as - or \/ and a CR
 // splitting a token cannot hide a key or a link). Nothing parses: the text with its JSON escapes decoded and CRs dropped.
+// value lengths the callers cut at (worker.js kitFor, rvSane); control characters other than tab and newline are dropped
+// because a browser drops a NUL from page text, so a NUL inside a token must not hide it from the filter
+const CUTS = [3000, 300, 200, 120, 80, 60, 40];
+const clean = (t) => t.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
 function looseJson(t) {
   let o = "", q = false, e = false;
   for (const c of t) {
@@ -438,13 +446,29 @@ export function storedText(t) {
     try { v = JSON.parse(t.slice(a, b + 1)); } catch { try { v = looseJson(t.slice(a, b + 1)); } catch { v = undefined; } }
     if (v !== undefined) {
       const vals = [];
-      const walk = (x) => { if (typeof x === "string") vals.push(x); else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y); } };
+      const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter((z) => typeof z === "string").join(", ") : "");
+      const walk = (x) => {
+        if (typeof x === "string") {
+          vals.push(x);
+          // the callers cut values at these lengths: a cut in the middle of a domain can turn the site's own link into an outside
+          // one (botornah.com -> botornah.co), so a cut token that still looks like a domain is checked on its own
+          for (const L of CUTS) {
+            if (x.length <= L || !/\S/.test(x[L])) continue;
+            const tok = (x.slice(0, L).match(/\S+$/) || [""])[0];
+            if (/[a-z0-9-]\.[a-z]/i.test(tok)) vals.push(tok);
+          }
+        } else if (x && typeof x === "object") {
+          // kitText prints an object's string fields on one line ("- entity: fields"), so they are checked together as well
+          if (!Array.isArray(x)) { const parts = Object.values(x).map(str).filter(Boolean); vals.push(parts.join(": "), parts.reverse().join(": ")); }
+          for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y); }
+        }
+      };
       walk(v);
-      return [t.slice(0, a), ...vals, t.slice(b + 1)].join("\n");
+      return clean([t.slice(0, a), ...vals, t.slice(b + 1)].join("\n"));
     }
   }
   const E = { b: "\b", f: "\f", n: "\n", r: "", t: "\t" };
-  return t.replace(/\r/g, "").replace(/\\(?:u([0-9a-fA-F]{4})|(["\\\/bfnrt]))/g, (m, h, c) => (h ? String.fromCharCode(parseInt(h, 16)) : E[c] ?? c));
+  return clean(t.replace(/\r/g, "").replace(/\\(?:u([0-9a-fA-F]{4})|(["\\\/bfnrt]))/g, (m, h, c) => (h ? String.fromCharCode(parseInt(h, 16)) : E[c] ?? c)));
 }
 export function neutralizeDev(t) {
   return t
@@ -460,6 +484,15 @@ export function neutralizeDev(t) {
 
 // Filter a cloud result with the context of the wrapped request. Pass = the same object back; otherwise a Workers AI shaped result.
 function guardResult(env, r, w, kind) {
+  try { return guardInner(env, r, w, kind); } catch (e) {
+    // anything unexpected (for example very deep nesting) fails closed with the filter's own log line
+    console.log(JSON.stringify({ at: "customer-ai filter", action: "block", rules: ["R-ERROR"], tenant: "botornah", surface: SURFACE, kind, error: String(e).slice(0, 120) }));
+    const out = asWorkersAiResult(SPEC.fallback, r && r.usage);
+    if (r && r.__via) out.__via = r.__via; else delete out.__via;
+    return out;
+  }
+}
+function guardInner(env, r, w, kind) {
   const text = resultText(r);
   if (!text) return r;
   const ctx = { system: w.system + "\n" + PUBLIC_VENDORS, user: w.user, tenantId: "botornah", canary: w.canary, promptShingles: promptShingles(w.surface), surface: SURFACE };
