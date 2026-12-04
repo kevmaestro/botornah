@@ -470,7 +470,8 @@ export function storedText(t) {
             if (x.length <= L) continue;
             let c = x.slice(0, L);
             // a loopback link cut in its host ("http://localh") was checked whole; its stub can name no outside host
-            const tok = /\S/.test(x[L]) ? (c.match(/\S+$/) || [""])[0] : "", h = tok.match(/^[a-z]+:\/\/([a-z0-9.]*)$/i);
+            // the last token by lastIndexOf, not /\S+$/ (quadratic on long values)
+            const tok = /\S/.test(x[L]) ? c.slice(Math.max(c.lastIndexOf(" "), c.lastIndexOf("\n"), c.lastIndexOf("\t")) + 1) : "", h = tok.match(/^[a-z]+:\/\/([a-z0-9.]*)$/i);
             if (h && [...LOOP].some((n) => n.startsWith(h[1].toLowerCase()))) c = c.slice(0, -tok.length);
             // an attribute the cut left without its end (onClick=, src={lo, href="/pri) was checked whole; the cut copy keeps its text but not
             // the = and quote, so the filter still reads anything the cut made (src="/10.0.0.123 -> src /10.0.0.123)

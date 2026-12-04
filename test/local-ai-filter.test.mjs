@@ -511,3 +511,10 @@ test('pen test Dec 4: a full-size kit is not lost to the size limit, outside-loa
   await cloudRun({ AI: wai(JSON.stringify({ steps: ['password: ' + 'x'.repeat(59000) + 'y'] })) }, 'm', body, 9000, 'kit', viaAi);
   assert.ok(Date.now() - t0 < 3000, 'took ' + (Date.now() - t0) + ' ms');
 });
+
+test('goldfish round 16: an 11-phase kit of 170-word phases with a 300-word design_md comes back unchanged', async () => {
+  const words = (n) => Array.from({ length: n }, (_, i) => ['build', 'the', 'invoice', 'screen', 'with', 'clear', 'totals', 'and', 'a', 'client', 'list'][i % 11]).join(' ');
+  const kit = JSON.stringify({ phases: Array.from({ length: 11 }, (_, i) => ({ t: 'Phase ' + (i + 1), p: words(170) + '.' })), design_md: '# Design\n' + words(300), pages: ['Home'], data: [], checklist: ['Test it'] });
+  const r = await cloudRun({ AI: wai(kit) }, 'm', body, 9000, 'kit', viaAi);
+  assert.equal(out(r), kit);
+});
