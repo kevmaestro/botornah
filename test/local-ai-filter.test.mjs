@@ -437,3 +437,44 @@ test('goldfish round 13: NUL-split tokens, joined kit lines, a cut own link, JS-
   const r = await cloudRun({ AI: wai(deep) }, 'm', body, 9000, 'kit', viaAi);
   assert.equal(out(r), FALLBACK);
 });
+
+test('goldfish round 14: every length the callers cut to is checked; placeholder secret fields, same-site links and process.env pass; real ones do not', async () => {
+  // a cut that turns a harmless number into a private IP (10.0.0.1234 -> 10.0.0.12 at 300 chars, 4000 for the prompt)
+  const P = (n) => 'x'.repeat(n);
+  for (const a of [{ what: P(290) + ' 10.0.0.1234 tail', prompt: 'Build a thing. '.repeat(20) }, { what: 'a', prompt: P(3986) + ' 192.168.1.1234 tail' }]) {
+    const r = await cloudRun({ AI: wai(JSON.stringify(a)) }, 'm', body, 9000, 'reverse', viaAi);
+    assert.equal(out(r), FALLBACK, JSON.stringify(a).slice(-60));
+  }
+  const ok = [
+    'Add a users table: id: uuid, email: string, password: string (hashed with bcrypt).',
+    'Fields: api_key: string, secret: string, token: string.',
+    'Add API_KEY=your-key-here to .env and read it with process.env.API_KEY.',
+    'In Hero.tsx render <img src="/hero.png" alt="Hero" className="rounded" /> above the headline.',
+    'Use <Image src={logo} alt="Logo" width={120} height={40} /> from next/image in the header.',
+    'Add a <a href="/pricing">Pricing</a> link to the nav.',
+    'Build a <form onSubmit={handleSubmit}> with email and password inputs.',
+    'Read import.meta.env.VITE_API_URL in the client.',
+  ];
+  for (const l of ok) {
+    const res = JSON.stringify({ phases: [{ t: 'Build', p: l }], design_md: '# Design', pages: [], data: [], checklist: [] });
+    const r = await cloudRun({ AI: wai(res) }, 'm', body, 9000, 'kit', viaAi);
+    assert.equal(out(r), res, l);
+  }
+  const bad = [
+    'Set password: hunter2secret in the config.',
+    'Use api_key: sk-proj1234567890abcdefghij for it.',
+    'Render <img src="//evil.com/x.png"> in the header.',
+    'Render <img src="/x.png" onerror="fetch(\'//evil.com\')"> in the header.',
+    'Add <a href="https://evil.com/c">Pricing</a> to the nav.',
+    'Add <b onclick=\nalert(document.cookie)>x</b> to the page.',
+  ];
+  for (const l of bad) {
+    const res = JSON.stringify({ phases: [{ t: 'Build', p: l }], design_md: '# Design' });
+    const r = await cloudRun({ AI: wai(res) }, 'm', body, 9000, 'kit', viaAi);
+    assert.notEqual(out(r), res, l);
+  }
+});
+
+test('goldfish round 14 nit: a guarded kind sent without a messages array is refused, never returned unfiltered', async () => {
+  await assert.rejects(cloudRun({ AI: wai(PATH_LEAK) }, 'm', { prompt: 'x' }, 9000, 'kit', viaAi), /messages array/);
+});

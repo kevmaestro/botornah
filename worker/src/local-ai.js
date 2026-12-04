@@ -372,7 +372,7 @@ import SPEC from "./customer-ai/filter-spec.json" with { type: "json" };
 // the filter spec's own internal-port list, minus 8787 (wrangler dev's default, which kits name); a test keeps the two in step
 export const INTERNAL_PORTS = new Set((SPEC.patterns.port.source.match(/\(\?:((?:\d+\|)+\d+)\)\\b$/) || ["", ""])[1].split("|").filter((p) => p && p !== "8787"));
 const INVISIBLE = new RegExp(SPEC.normalise.invisible.source, SPEC.normalise.invisible.flags);
-const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-IP"]); // the copy still checks every non-loopback IP
+const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-IP", "R-SECRET"]); // the copy still checks every non-loopback IP
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
 // a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
 const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
@@ -398,6 +398,9 @@ export function devLinksOnly(t) {
   }
   return true;
 }
+const LINK_TAGS = "img|image|a|form";
+const SECRET_NAMES = "password|passwd|pwd|secret|api[_ -]?key|apikey|access[_ -]?token|auth[_ -]?token|client[_ -]?secret|private[_ -]?key";
+const PLACEHOLDER = "string|text|number|boolean|varchar(?:\\(\\d{1,4}\\))?|hash(?:ed)?|your[-_][a-z][a-z-_]{0,30}|<your[-_ a-z]{1,30}>|changeme|placeholder|x{3,}";
 const LAYOUT_TAGS = "div|section|span|p|h[1-6]|ul|ol|li|header|footer|main|nav|article|aside|button|label|input|textarea|select|option|table|thead|tbody|tr|td|th|strong|em|b|i|small|code|pre|br|hr";
 // Tool mode never relaxes text that can load or send something: URL-carrying attributes, event handlers (a JSX {name} is fine),
 // tags that load, run or post, CSS url()/@import, script schemes, and links with no scheme:// (//host, https:/host, https:\host).
@@ -415,14 +418,22 @@ const UNSAFE_CODE = [
 const unJs = (t) => t.replace(/\\x([0-9a-f]{2})|\\u\{?([0-9a-f]{4,5})\}?|\\(.)/gi, (m, x, u, c) => (x || u ? String.fromCodePoint(parseInt(x || u, 16)) : c));
 // and with numeric HTML entities decoded (&#x2F;&#x2F;host becomes //host inside an attribute)
 const unEnt = (t) => t.replace(/&#(x[0-9a-f]{1,6}|\d{1,7});?/gi, (m, n) => { const c = n[0] === "x" || n[0] === "X" ? parseInt(n.slice(1), 16) : Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : m; });
-export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => UNSAFE_CODE.some((rx) => rx.test(s)));
+// a same-site path ("/x", not "//" or "/\\") or a JSX {name} in src/href/action/url() cannot load an outside host, so it is dropped
+// before the checks; the tag itself (<img, <Image, <a, <form, and their closing tags) then counts only through the attributes left
+const REL = String.raw`\/(?![\/\\])[\w\-./]*`;
+const sameSite = (t) => t
+  .replace(new RegExp(String.raw`\b(?:src|href|action)\s*=\s*(?:(["'])${REL}\1|\{\s*[A-Za-z_$][\w$.]*\s*\})`, "gi"), " ")
+  .replace(new RegExp(String.raw`url\(\s*(["']?)${REL}\1\s*\)`, "gi"), " ")
+  .replace(/<\s*\/?\s*(?=(?:img|image|a|form)\b)/gi, " ");
+export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => UNSAFE_CODE.some((rx) => rx.test(sameSite(s))));
 // What the callers store: they read the text from the first { to the last } with JSON.parse, else with rvLooseJson (worker.js:
 // inside strings a raw CR is dropped and raw newlines/tabs become escapes, trailing commas go). This returns the string values
 // (keys too) plus the text around the object, so the filter reads the decoded strings (escapes such as - or \/ and a CR
 // splitting a token cannot hide a key or a link). Nothing parses: the text with its JSON escapes decoded and CRs dropped.
 // value lengths the callers cut at (worker.js kitFor, rvSane); control characters other than tab and newline are dropped
 // because a browser drops a NUL from page text, so a NUL inside a token must not hide it from the filter
-const CUTS = [3000, 300, 200, 120, 80, 60, 40];
+const CUT_STUB = /\b(?:on[a-z]{3,20}|src|href|action)\s*=\s*(?:["']\/?(?![\/\\])[\w\-./]*|\{\s*[A-Za-z_$][\w$.]*)?$|url\(\s*["']?\/?(?![\/\\])[\w\-./]*$/i;
+const CUTS = [8000, 4000, 3000, 300, 200, 120, 80, 60, 40, 20];
 const clean = (t) => t.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
 function looseJson(t) {
   let o = "", q = false, e = false;
@@ -450,12 +461,17 @@ export function storedText(t) {
       const walk = (x) => {
         if (typeof x === "string") {
           vals.push(x);
-          // the callers cut values at these lengths: a cut in the middle of a domain can turn the site's own link into an outside
-          // one (botornah.com -> botornah.co), so a cut token that still looks like a domain is checked on its own
+          // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
+          // botornah.co), so every cut the callers can store is checked as it will be stored
           for (const L of CUTS) {
-            if (x.length <= L || !/\S/.test(x[L])) continue;
-            const tok = (x.slice(0, L).match(/\S+$/) || [""])[0];
-            if (/[a-z0-9-]\.[a-z]/i.test(tok)) vals.push(tok);
+            if (x.length <= L) continue;
+            let c = x.slice(0, L);
+            // a loopback link cut in its host ("http://localh") was checked whole; its stub can name no outside host
+            const tok = /\S/.test(x[L]) ? (c.match(/\S+$/) || [""])[0] : "", h = tok.match(/^[a-z]+:\/\/([a-z0-9.]*)$/i);
+            if (h && [...LOOP].some((n) => n.startsWith(h[1].toLowerCase()))) c = c.slice(0, -tok.length);
+            // an attribute the cut left without its value (onClick=, src={lo, href="/pri) was checked whole; its stub carries nothing
+            c = c.replace(CUT_STUB, "");
+            vals.push(c);
           }
         } else if (x && typeof x === "object") {
           // kitText prints an object's string fields on one line ("- entity: fields"), so they are checked together as well
@@ -476,10 +492,14 @@ export function neutralizeDev(t) {
     .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
     .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (/^xn--/i.test(name) || OWN.test(unleet(name).replace(/-/g, "")) ? m : name + " devsite "))
+    // process.env.X / import.meta.env.X read environment values in code; they are no file
+    .replace(/\b(process|import\.meta)\.env(?=\.[A-Za-z_$]|\n|$)/g, "$1 environment")   // also where a cut ends it
     .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
-    // only the < of a short list of layout tags (tags that load or send anything keep R-HTML; see UNSAFE_CODE)
-    .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS})(?:\\s|\\/?>))`, "gi"), " ");
+    // a field typed or filled with a placeholder ("password: string", "API_KEY=your-key-here") names a secret but holds none
+    .replace(new RegExp(`\\b(${SECRET_NAMES})\\s*(?:=|:)\\s*["'\x60]?(?:${PLACEHOLDER})["'\x60]?${POST}`, "gi"), "$1 field")
+    // only the < of a short list of layout tags, plus img/a/form whose URL attributes unsafeCode has already limited to same-site paths
+    .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS}|${LINK_TAGS})(?:\\s|\\/?>))`, "gi"), " ");
 }
 
 // Filter a cloud result with the context of the wrapped request. Pass = the same object back; otherwise a Workers AI shaped result.
@@ -522,6 +542,7 @@ function guardInner(env, r, w, kind) {
 // Workers AI, then Anthropic when Workers AI is capped or failing. Guarded kinds get the platform rules around their messages and a filtered answer.
 export async function cloudRun(env, model, body, lim, kind, viaWorkersAI, fetchFn) {
   const w = GUARDED_KINDS.includes(kind) && Array.isArray(body && body.messages) ? applyCustomerInstructions(body.messages, SURFACE) : null;
+  if (!w && GUARDED_KINDS.includes(kind)) throw new Error("customer-ai filter: a guarded kind needs a messages array");   // never unfiltered
   const b = w ? { ...body, messages: w.messages } : body;
   let r;
   try {
