@@ -389,7 +389,7 @@ const LOOP = new Set(["localhost", "127.0.0.1", "0.0.0.0"]);
 export function devLinksOnly(t) {
   const glued = t.replace(/[\t\r\n]/g, "");
   for (const s of [t, glued]) {
-    for (const raw of s.match(/[a-z][a-z0-9+.-]*:\/\/[^\s<>"'\x60)\]]*/gi) || []) {
+    for (const raw of s.match(/[a-z][a-z0-9+.-]{0,63}:\/\/[^\s<>"'\x60)\]]*/gi) || []) {
       const m = raw.replace(/[.,;:!?]+$/, "");
       let u;
       try { u = new URL(m); } catch { if (s === glued && s !== t) continue; return false; }   // glued text a browser cannot parse is no link
@@ -414,7 +414,7 @@ const UNSAFE_CODE = [
   /(?:^|[^:\w\/\\])[\/\\]{2}[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
   /\b(?:https?|ftps?|wss?):(?![\/\\])[a-z0-9-]+\.[a-z]/i,
   /image-set\s*\(/i,
-  /\b[a-z][a-z0-9+.-]*:(?:\/(?!\/)|\\)/i,
+  /\b[a-z][a-z0-9+.-]{0,63}:(?:\/(?!\/)|\\)/i,
 ];
 // also read with JS string escapes undone ("\\x2f\\x2fhost", "/\\\\host" in code), since kits are code
 const unJs = (t) => t.replace(/\\x([0-9a-f]{2})|\\u\{?([0-9a-f]{4,5})\}?|\\(.)/gi, (m, x, u, c) => (x || u ? String.fromCodePoint(parseInt(x || u, 16)) : c));
@@ -427,6 +427,7 @@ const sameSite = (t) => t
   .replace(new RegExp(String.raw`\b(?:src|href|action)\s*=\s*(?:(["'])${REL}\1|\{\s*[A-Za-z_$][\w$.]*\s*\})`, "gi"), " ")
   .replace(new RegExp(String.raw`url\(\s*(["']?)${REL}\1\s*\)`, "gi"), " ")
   .replace(/<\s*\/?\s*(?=(?:img|image|a|form)\b)/gi, " ");
+const outbound = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => [UNSAFE_CODE[4], UNSAFE_CODE[5], UNSAFE_CODE[7]].some((rx) => rx.test(s)));
 export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => UNSAFE_CODE.some((rx) => rx.test(sameSite(s))));
 // What the callers store: they read the text from the first { to the last } with JSON.parse, else with rvLooseJson (worker.js:
 // inside strings a raw CR is dropped and raw newlines/tabs become escapes, trailing commas go). This returns the string values
@@ -517,27 +518,45 @@ function guardResult(env, r, w, kind) {
     return out;
   }
 }
+// The stored copy repeats each value (cuts, field joins), so it can be several times the raw size: check it in line-aligned
+// chunks under the filter's size limit. A single line over the limit still blocks (R-LONG); the raw text is checked whole.
+const MAX_INSPECT = SPEC.normalise.max_inspect;
+function filterChunks(t, ctx, cfg) {
+  if (t.length <= MAX_INSPECT) return filterReply(t, ctx, cfg);
+  const chunks = [];
+  let c = "";
+  for (const line of t.split("\n")) {
+    if (c && c.length + 1 + line.length > MAX_INSPECT) { chunks.push(c); c = line; } else c = c ? c + "\n" + line : line;
+  }
+  chunks.push(c);
+  const rs = chunks.map((x) => filterReply(x, ctx, cfg));
+  return { action: rs.some((x) => x.action === "block") ? "block" : rs.some((x) => x.action === "redact") ? "redact" : "pass", rules: [...new Set(rs.flatMap((x) => x.rules))], text: t };
+}
 function guardInner(env, r, w, kind) {
   const text = resultText(r);
   if (!text) return r;
   const ctx = { system: w.system + "\n" + PUBLIC_VENDORS, user: w.user, tenantId: "botornah", canary: w.canary, promptShingles: promptShingles(w.surface), surface: SURFACE };
   const cfg = guardConfig(env);
   // both the raw model text and what the callers store (decoded JSON strings) must pass
-  const stored = storedText(text);
+  const stored = text.length > MAX_INSPECT ? text : storedText(text);   // an over-long reply blocks on its own (R-LONG)
   const forms = stored === text ? [text] : [text, stored];
-  const fs = forms.map((t) => filterReply(t, ctx, cfg));
-  if (fs.every((f) => f.action === "pass")) return r;
+  const fs = forms.map((t, i) => (i ? filterChunks : filterReply)(t, ctx, cfg));   // the raw text is never split
+  // a link with no scheme:// (//host, https:host, \\host, entity or JS-escaped) passes the strict filter, so every reply is checked for one
+  if (fs.every((f) => f.action === "pass")) {
+    if (![stored, stored.normalize("NFKC").replace(INVISIBLE, "")].some(outbound)) return r;
+    fs[0] = { action: "block", rules: ["R-LOAD"], text: SPEC.fallback };
+  }
   // Tool mode keeps the original only when, in every form, every rule that fired is a dev-content rule, the port rule found no port
   // but 8787 (wrangler dev) and every link is loopback; and the stored text (unsafeCode reads it there: raw JSON escapes such as
   // ":\n" are not code) loads or sends nothing and, with the dev names neutralized, passes the full filter as written and in the
   // NFKC/no-invisible form the filter also reads.
-  const devOnly = (t, f) => f.action === "pass" || (f.rules.every((x) => DEV_RULES.has(x)) && !(f.rules.includes("R-PORT") && filterReply(t.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT")));
+  const devOnly = (t, f) => f.action === "pass" || (f.rules.every((x) => DEV_RULES.has(x)) && !(f.rules.includes("R-PORT") && filterChunks(t.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT")));
   const folded = stored.normalize("NFKC").replace(INVISIBLE, "");
-  if (forms.every((t, i) => devOnly(t, fs[i]) && devLinksOnly(t)) && [stored, folded].every((t) => !unsafeCode(t) && devLinksOnly(t) && filterReply(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
+  if (forms.every((t, i) => devOnly(t, fs[i]) && devLinksOnly(t)) && [stored, folded].every((t) => !unsafeCode(t) && devLinksOnly(t) && filterChunks(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
   // the raw verdict applies only when what the callers would store from it passes too (a redaction must not leave an escaped
   // leak behind); otherwise the fallback sentence
   const f0 = fs[0].action !== "pass" ? fs[0] : null;
-  const f = f0 && (f0.action === "block" || filterReply(storedText(f0.text), ctx, cfg).action === "pass") ? f0 : { action: "block", rules: [...new Set(fs.flatMap((x) => x.rules || []))], text: SPEC.fallback };
+  const f = f0 && (f0.action === "block" || filterChunks(storedText(f0.text), ctx, cfg).action === "pass") ? f0 : { action: "block", rules: [...new Set(fs.flatMap((x) => x.rules || []))], text: SPEC.fallback };
   console.log(JSON.stringify({ at: "customer-ai filter", action: f.action, rules: f.rules, tenant: "botornah", surface: SURFACE, kind }));
   const out = asWorkersAiResult(f.text, r && r.usage);
   if (r && r.__via) out.__via = r.__via; else delete out.__via;
