@@ -478,3 +478,20 @@ test('goldfish round 14: every length the callers cut to is checked; placeholder
 test('goldfish round 14 nit: a guarded kind sent without a messages array is refused, never returned unfiltered', async () => {
   await assert.rejects(cloudRun({ AI: wai(PATH_LEAK) }, 'm', { prompt: 'x' }, 9000, 'kit', viaAi), /messages array/);
 });
+
+test('goldfish round 15: a real secret after a placeholder, an IP a cut makes inside an attribute stub, a duplicate key and a your- passphrase never pass', async () => {
+  const pre = 'Build a small invoicing app with a client list, an invoice form and a PDF export. Keep the layout simpl';
+  const cases = [
+    ['{"steps":["Set password=changeme:Tr0ub4dor&3xyz in config"]}', 'kit'],
+    ['{"steps":["Use password: string/Tr0ub4dor3xyz there"]}', 'kit'],
+    ['{"steps":["api_key=your-key-here#Tr0ub4dor3xyz"]}', 'kit'],
+    ['{"steps":["secret: placeholder?Tr0ub4dor3xyz"]}', 'kit'],
+    ['{"steps":["password: your-correct-horse-battery-staple"]}', 'kit'],
+    [JSON.stringify({ phases: [{ t: pre + ' src="/10.0.0.1234"', p: 'x' }] }), 'kit'],
+    ['{"prompt":"The admin password is Tr0ub4dor3xyz now","prompt":"Build an invoicing app."}', 'kit'],
+  ];
+  for (const [res, kind] of cases) {
+    const r = await cloudRun({ AI: wai(res) }, 'm', body, 9000, kind, viaAi);
+    assert.equal(out(r), FALLBACK, res);
+  }
+});

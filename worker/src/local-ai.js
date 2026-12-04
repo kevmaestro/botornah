@@ -400,7 +400,9 @@ export function devLinksOnly(t) {
 }
 const LINK_TAGS = "img|image|a|form";
 const SECRET_NAMES = "password|passwd|pwd|secret|api[_ -]?key|apikey|access[_ -]?token|auth[_ -]?token|client[_ -]?secret|private[_ -]?key";
-const PLACEHOLDER = "string|text|number|boolean|varchar(?:\\(\\d{1,4}\\))?|hash(?:ed)?|your[-_][a-z][a-z-_]{0,30}|<your[-_ a-z]{1,30}>|changeme|placeholder|x{3,}";
+const PLACEHOLDER = "string|text|number|boolean|varchar(?:\\(\\d{1,4}\\))?|hash(?:ed)?|<?your[-_ ](?:[a-z]+[-_ ]){0,2}(?:key|token|secret|password|value|here)>?|changeme|placeholder|x{3,}";
+// a placeholder ends only at whitespace, the end, or a run of sentence punctuation that reaches them ("password: string/real" keeps R-SECRET)
+const PH_END = String.raw`(?=$|\s|[.,;)\]}"'\x60]+(?:$|\s))`;
 const LAYOUT_TAGS = "div|section|span|p|h[1-6]|ul|ol|li|header|footer|main|nav|article|aside|button|label|input|textarea|select|option|table|thead|tbody|tr|td|th|strong|em|b|i|small|code|pre|br|hr";
 // Tool mode never relaxes text that can load or send something: URL-carrying attributes, event handlers (a JSX {name} is fine),
 // tags that load, run or post, CSS url()/@import, script schemes, and links with no scheme:// (//host, https:/host, https:\host).
@@ -469,8 +471,9 @@ export function storedText(t) {
             // a loopback link cut in its host ("http://localh") was checked whole; its stub can name no outside host
             const tok = /\S/.test(x[L]) ? (c.match(/\S+$/) || [""])[0] : "", h = tok.match(/^[a-z]+:\/\/([a-z0-9.]*)$/i);
             if (h && [...LOOP].some((n) => n.startsWith(h[1].toLowerCase()))) c = c.slice(0, -tok.length);
-            // an attribute the cut left without its value (onClick=, src={lo, href="/pri) was checked whole; its stub carries nothing
-            c = c.replace(CUT_STUB, "");
+            // an attribute the cut left without its end (onClick=, src={lo, href="/pri) was checked whole; the cut copy keeps its text but not
+            // the = and quote, so the filter still reads anything the cut made (src="/10.0.0.123 -> src /10.0.0.123)
+            c = c.replace(CUT_STUB, (m) => m.replace(/^(\S*?)\s*[=(]\s*["'{]?/, "$1 "));
             vals.push(c);
           }
         } else if (x && typeof x === "object") {
@@ -480,6 +483,8 @@ export function storedText(t) {
         }
       };
       walk(v);
+      // every string literal as written, decoded: a duplicate key's earlier value never reaches the parsed object
+      for (const m of t.slice(a, b + 1).matchAll(/"(?:[^"\\\n]|\\.)*"/g)) { try { vals.push(JSON.parse(m[0])); } catch { /* the parsed values above already cover it */ } }
       return clean([t.slice(0, a), ...vals, t.slice(b + 1)].join("\n"));
     }
   }
@@ -497,7 +502,7 @@ export function neutralizeDev(t) {
     .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
     // a field typed or filled with a placeholder ("password: string", "API_KEY=your-key-here") names a secret but holds none
-    .replace(new RegExp(`\\b(${SECRET_NAMES})\\s*(?:=|:)\\s*["'\x60]?(?:${PLACEHOLDER})["'\x60]?${POST}`, "gi"), "$1 field")
+    .replace(new RegExp(`\\b(${SECRET_NAMES})\\s*(?:=|:)\\s*["'\x60]?(?:${PLACEHOLDER})${PH_END}`, "gi"), "$1 field")
     // only the < of a short list of layout tags, plus img/a/form whose URL attributes unsafeCode has already limited to same-site paths
     .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS}|${LINK_TAGS})(?:\\s|\\/?>))`, "gi"), " ");
 }
