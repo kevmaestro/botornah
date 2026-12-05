@@ -627,3 +627,12 @@ test('pen test final: a phone split by newlines or tabs is checked as the page s
     assert.equal(await run({ what, prompt: pad }), false, JSON.stringify(what));
   assert.equal(await run({ what: 'A booking site\nwith a quote form', prompt: pad }), true);
 });
+
+test('goldfish round 24: a line-split phone ending at a cut blocks; <pre> fields keep their line breaks (breakpoint lists pass)', async () => {
+  const run = async (o, kind = 'reverse') => { const t = JSON.stringify(o); return out(await cloudRun({ AI: wai(t) }, 'm', body, 9000, kind, viaAi)) === t; };
+  const pad = 'Build the page with a clean layout and a short form. '.repeat(6);
+  assert.equal(await run({ what: 'x'.repeat(287) + ' 415\n555\n0199' + '87654321', prompt: pad }), false, 'cut ends right after a line-split phone');
+  assert.equal(await run({ what: 'A shop', prompt: 'Call 415\n555\n0199 first. ' + pad }), false, 'phone in the 24-word lock tease');
+  const kit = { phases: [{ t: 'P0', p: 'Build it.' }, { t: 'P1', p: 'Seed products with prices\n129\n349\n1299' }], design_md: '## Breakpoints\n640\n768\n1024\n1280\nContainer widths\n320\n768\n1024\n1440' };
+  assert.equal(await run(kit, 'kit'), true, 'breakpoints and prices on their own lines in <pre> fields');
+});
