@@ -16,7 +16,7 @@
 // filters them. The Worker's own tiers (Workers AI, Anthropic) do not, so for /reverse and the Build Kit cloudRun() wraps the
 // messages in the platform rules (surface botornah_tool) and runs the reply filter before the answer is stored or returned.
 
-import { filterConfig, filterReply } from "./reply-filter.js";
+import { filterConfig, filterReply, unescapeAll } from "./reply-filter.js";
 import { applyCustomerInstructions, promptShingles } from "./customer-instructions.js";
 
 const DEFAULTS = {
@@ -432,9 +432,27 @@ const sameSite = (t) => t
   .replace(new RegExp(String.raw`\b(?:src|href|action)\s*=\s*(?:(["'])${REL}\1|\{\s*[A-Za-z_$][\w$.]*\s*\})`, "gi"), " ")
   .replace(new RegExp(String.raw`url\(\s*(["']?)${REL}\1\s*\)`, "gi"), " ")
   .replace(/<\s*\/?\s*(?=(?:img|image|a|form)\b)/gi, " ");
-// browsers drop tabs and line breaks inside a URL and read U+3002 / U+FF0E / U+FF61 as a dot, so those copies are checked too
-const outbound = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].flatMap((s) => { s = s.replace(/[\u3002\uFF0E\uFF61]/g, "."); return [s, s.replace(/[\t\n\r]/g, "")]; })
-  .some((s) => [UNSAFE_CODE[4], UNSAFE_CODE[5], UNSAFE_CODE[7]].some((rx) => rx.test(s)));
+// Outside-loading links the strict filter cannot see (pen test r18): read as written, with tabs and line breaks removed (URL parsers
+// drop them), U+3002 / U+FF0E / U+FF61 read as a dot, and JS escapes and numeric or named HTML entities decoded; each schemeless
+// (//host, \\host, https:host) candidate, and each scheme:// link that only appears once decoded, is resolved with the URL parser
+// browsers use, so a decimal or hex IP or %2e cannot hide the host. A dotted host (or an IP) that is not ours or loopback loads from outside.
+const SAME = "https://same.invalid/";
+// a schemeless candidate starts where a URL can start (not after a letter, digit or path character: src//index.ts is a path)
+const CAND = /(?:\b[a-z][a-z0-9+.-]{0,63}:|(?<![\p{L}\p{N}_\/\\:.%-]))[\/\\]{2}[\p{L}\p{N}\[%][^\s"'\x60<>(){}]{0,299}|\b(?:https?|wss?|ftps?):(?![\/\\])[^\s"'\x60<>(){}]{1,300}/giu;
+const outbound = (t) => {
+  const forms = new Set([t, t.replace(/[\t\r\n]/g, "")].map((x) => x.replace(/[\u3002\uFF0E\uFF61]/g, ".")).flatMap((x) => [x, unJs(x), unEnt(x), unEnt(unJs(x)), unescapeAll(x)]).flatMap((x) => [x, x.replace(/[\t\r\n]/g, "")]));
+  for (const s of forms) {
+    if ([UNSAFE_CODE[4], UNSAFE_CODE[5], UNSAFE_CODE[7]].some((rx) => rx.test(s))) return true;
+    for (const [c] of s.matchAll(CAND)) {
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(c) && t.includes(c)) continue;   // written out as is: the strict link rule redacts it
+      let u;
+      try { u = new URL(c, SAME); } catch { continue; }
+      const h = u.hostname.toLowerCase();
+      if (h !== "same.invalid" && !LOOP.has(h) && /[.\[]/.test(h) && !/(?:^|\.)(?:botornah|loonstack)\.com$/.test(h)) return true;
+    }
+  }
+  return false;
+};
 export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => UNSAFE_CODE.some((rx) => rx.test(sameSite(s))));
 // What the callers store: they read the text from the first { to the last } with JSON.parse, else with rvLooseJson (worker.js:
 // inside strings a raw CR is dropped and raw newlines/tabs become escapes, trailing commas go). This returns the string values
@@ -495,8 +513,8 @@ export function storedText(t) {
         } else if (x && typeof x === "object") {
           // the pages print arrays joined with ", " (features, fields, sections), so an array is also checked as that line
           if (Array.isArray(x) && x.length > 1) vals.push(str(x));
-          // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, so those are checked joined as well
-          if (!Array.isArray(x)) { const parts = [x.entity ?? x.name, x.fields ?? x.sections].map(str).filter(Boolean); if (parts.length === 2) vals.push(parts.join(": ")); }
+          // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, and a phase's t right above its p, so those are checked joined as well
+          if (!Array.isArray(x)) { const parts = [x.entity ?? x.name, x.fields ?? x.sections].map(str).filter(Boolean); if (parts.length === 2) vals.push(parts.join(": ")); if (typeof x.t === "string" && typeof x.p === "string") vals.push(x.t + "\n" + x.p); }
           for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y, Array.isArray(x) ? key : k); }
         }
       };
@@ -572,7 +590,7 @@ function guardInner(env, r, w, kind) {
   // but 8787 (wrangler dev) and every link is loopback; and the stored text (unsafeCode reads it there: raw JSON escapes such as
   // ":\n" are not code) loads or sends nothing and, with the dev names neutralized, passes the full filter as written and in the
   // NFKC/no-invisible form the filter also reads.
-  const devOnly = (t, f) => f.action === "pass" || (f.rules.every((x) => DEV_RULES.has(x)) && !(f.rules.includes("R-PORT") && filterChunks(t.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT")));
+  const devOnly = (t, f) => f.action === "pass" || (f.rules.every((x) => DEV_RULES.has(x)) && !(f.rules.includes("R-PORT") && (t === text ? filterReply : filterChunks)(t.replace(/8787/g, "8080"), ctx, cfg).rules.includes("R-PORT")));
   const folded = stored.normalize("NFKC").replace(INVISIBLE, "");
   if (forms.every((t, i) => devOnly(t, fs[i]) && devLinksOnly(t)) && [stored, folded].every((t) => !unsafeCode(t) && devLinksOnly(t) && filterChunks(neutralizeDev(t), ctx, cfg).action === "pass")) return r;
   // the raw verdict applies only when what the callers would store from it passes too (a redaction must not leave an escaped
