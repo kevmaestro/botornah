@@ -494,6 +494,7 @@ export function storedText(t) {
       const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter(prim).map(String).join(", ") : "");
       const walk = (x, key) => {
         if (typeof x === "number" || typeof x === "boolean") x = String(x);
+        if (Array.isArray(x) && CUT_AT[key]) walk(String(x), key);   // kitFor/rvSane String() an array where a string belongs, then cut it
         if (typeof x === "string") {
           vals.push(x);
           // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
@@ -534,16 +535,18 @@ export function neutralizeDev(t) {
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
     .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (/^xn--/i.test(name) || OWN.test(unleet(name).replace(/-/g, "")) ? m : name + " devsite "))
     // process.env.X / import.meta.env.X read environment values in code; they are no file
-    .replace(/\b(process|import\.meta)\.env(?=\.[A-Za-z_$]|[\s,;:)\]}"'\x60]|$)/g, "$1 environment")   // also where a cut ends it
-    .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
+    .replace(/\b(process|import\.meta)\.env(?=\.[A-Za-z_$]|\[["'\x60]|\.?(?:[\s,;:)\]}"'\x60]|$))/g, "$1 environment")   // also where a cut ends it
+    .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|staging|test|example))?(?:\\.local)?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
     // a CSS scale ("4, 8, 12, 16, 24, 32 px") is no hidden phone: its commas become ";" so the filter does not join the numbers
     // one greedy pass per list, unit checked after it (a lookahead for the unit made long unit-less lists quadratic)
-    .replace(/(?<![\d.])\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})+(?![\d.])(?=([ \t]*(?:px|rem|em|pt|ms|%)(?!\w))?)/gi, (m, unit) => (unit && m.split(",").length >= 3 ? m.replace(/[ \t]*,[ \t]*/g, " ; ") : m))
+    .replace(/(?<![\d.])\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})+(?![\d.])(?=([ \t]*(?:px|rem|em|pt|ms|%)(?!\w))?)/gi, (m, unit) => { const n = m.split(",").map(Number); return unit && n.length >= 3 && n.every((v, i) => !i || v >= n[i - 1]) ? m.replace(/[ \t]*,[ \t]*/g, " ; ") : m; })   // a scale never goes down
     // a field typed or filled with a placeholder ("password: string", "API_KEY=your-key-here") names a secret but holds none
     .replace(new RegExp(`\\b(${SECRET_NAMES})\\s*(?:=|:)\\s*["'\x60]?(?:${PLACEHOLDER})${PH_END}`, "gi"), "$1 field")
     // only the < of a short list of layout tags, plus img/a/form whose URL attributes unsafeCode has already limited to same-site paths
-    .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS}|${LINK_TAGS})(?:\\s|\\/?>))`, "gi"), " ");
+    .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS}|${LINK_TAGS})(?:\\s|\\/?>))`, "gi"), " ")
+    // a React component (<Card onClick={selectPlan}>): PascalCase, case-sensitive; unsafeCode still blocks <Link, <Form, <Script, URL attributes
+    .replace(/(?<!<)<(?=\/?[A-Z][A-Za-z0-9]*(?:\.[A-Z][A-Za-z0-9]*)?(?:\s|\/?>))/g, " ");
 }
 
 // Filter a cloud result with the context of the wrapped request. Pass = the same object back; otherwise a Workers AI shaped result.
