@@ -594,3 +594,18 @@ test('goldfish rounds 19-20: process.env forms, .env names, React components and
   await run({ prompt: deep }, 'reverse');
   assert.ok(Date.now() - t0 < 3000, 'nested arrays under a cut field: ' + (Date.now() - t0) + ' ms');
 });
+
+test('goldfish round 21: String(array) mirrored exactly (empty items keep their comma), name/entity/t/p arrays checked as stored, nesting verdict', async () => {
+  const run = async (o, kind = 'kit') => { const t = JSON.stringify(o); return out(await cloudRun({ AI: wai(t) }, 'm', body, 9000, kind, viaAi)) === t; };
+  const words = 'word '.repeat(60);   // with the 3 commas String() keeps for the empty items, the caller's 300-character cut ends in 10.0.0.123 (R-IP)
+  const pad = 'Build the page with a clean layout and a short form. '.repeat(6);
+  assert.equal(await run({ what: [[], [], [], words.slice(0, 286) + ' 10.0.0.1234zz more text'], prompt: pad }, 'reverse'), false, 'empty nested arrays shift the cut');
+  for (const bad of [{ pages: [{ name: ['password:', 'hunter2abc'], sections: ['Hero'] }] }, { data: [{ entity: 'password', fields: [['hunter2abc']] }] },
+    { phases: [{ t: 'P0', p: 'Build it.' }, { t: 'password:', p: ['hunter2abc'] }] }])
+    assert.equal(await run({ phases: [{ t: 'P0', p: 'Build it.' }], ...bad }), false, JSON.stringify(bad));
+  assert.equal(await run({ phases: [{ t: 'P0', p: 'Build it.' }], pages: [{ name: 'Home', sections: ['Hero', 'Pricing'] }], data: [{ entity: 'User', fields: ['email: string'] }] }), true);
+  let deep = 'call 10.0.0.5 first'; for (let i = 0; i < 2000; i++) deep = [deep, 'y' + i];
+  const t0 = Date.now();
+  assert.equal(await run({ phases: [{ t: 'P0', p: 'Build it.' }], design_md: deep }), false, 'an internal IP at the bottom of a nested cut field blocks');
+  assert.ok(Date.now() - t0 < 3000, 'nested cut field: ' + (Date.now() - t0) + ' ms');
+});

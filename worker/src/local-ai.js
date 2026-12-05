@@ -464,6 +464,8 @@ const CUT_STUB = /\b(?:on[a-z]{3,20}|src|href|action)\s*=\s*(?:["']\/?(?![\/\\])
 // the length each stored field is cut to (worker.js rvSane: what/verdict_reason/style 300, kind 20, prompt 4000; kitFor: phase t 120,
 // p 3000, design_md 8000); other fields are stored whole, so they get no cut copy (a cut ".env.lo" of an uncut field is no file)
 const CUT_AT = { what: 300, verdict_reason: 300, style: 300, kind: 20, prompt: 4000, t: 120, p: 3000, design_md: 8000 };
+// fields the callers store as String(value): an array there is String()'d whole (name and entity are kept uncut)
+const AS_STRING = new Set([...Object.keys(CUT_AT), "name", "entity"]);
 // units of the stored copy are joined with this record separator (clean() strips it from every value, so no value contains it);
 // filterChunks filters each unit on its own, so number words or digits in one value never combine with another's
 const UNIT = "\n\x1E\n";
@@ -490,12 +492,27 @@ export function storedText(t) {
     try { v = JSON.parse(t.slice(a, b + 1)); } catch { try { v = looseJson(t.slice(a, b + 1)); } catch { v = undefined; } }
     if (v !== undefined) {
       const vals = [];
-      const prim = (z) => typeof z === "string" || typeof z === "number" || typeof z === "boolean";   // the callers store String(value)
-      const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter(prim).map(String).join(", ") : "");
-      const asStr = (a) => a.flat(Infinity).join(",");   // = String(a), linear (String() of a deeply nested array is quadratic in V8)
+      // exactly String(a) (empty and null items kept as "", so a cut lands where the caller's does), iterative and linear
+      // (String() of a deeply nested array is quadratic in V8, and recursion overflows)
+      const asStr = (a) => {
+        let o = "";
+        const st = [[a, 0]];
+        while (st.length) {
+          const f = st[st.length - 1];
+          if (f[1] >= f[0].length) { st.pop(); continue; }
+          if (f[1] > 0) o += ",";
+          const e = f[0][f[1]++];
+          if (Array.isArray(e)) st.push([e, 0]); else if (e != null) o += typeof e === "object" ? "[object Object]" : String(e);
+        }
+        return o;
+      };
+      const one = (e) => (Array.isArray(e) ? asStr(e) : e && typeof e === "object" ? "[object Object]" : String(e));   // String(item), as .map(String) stores it
+      const S = (y) => (y == null || y === "" ? "" : one(y));   // a field the callers store as String(value || "")
+      const L = (y) => (Array.isArray(y) ? y.map(one).join(", ") : "");   // a list the pages print joined with ", "
       const walk = (x, key, inArr) => {   // inArr: x sits inside an array (String() of the field's own array already covers it)
         if (typeof x === "number" || typeof x === "boolean") x = String(x);
-        if (Array.isArray(x) && CUT_AT[key] && !inArr) walk(asStr(x), key, true);   // kitFor/rvSane String() an array where a string belongs, then cut it
+        // kitFor/rvSane String() any array where a string belongs (what, name, entity, t, p ...), then cut it
+        if (Array.isArray(x) && !inArr && AS_STRING.has(key)) walk(asStr(x), key, true);
         if (typeof x === "string") {
           vals.push(x);
           // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
@@ -514,9 +531,13 @@ export function storedText(t) {
           }
         } else if (x && typeof x === "object") {
           // the pages print arrays joined with ", " (features, fields, sections), so an array is also checked as that line
-          if (Array.isArray(x) && x.length > 1) vals.push(str(x));
-          // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, and a phase's t right above its p, so those are checked joined as well
-          if (!Array.isArray(x)) { const parts = [x.entity ?? x.name, x.fields ?? x.sections].map(str).filter(Boolean); if (parts.length === 2) vals.push(parts.join(": ")); if (typeof x.t === "string" && typeof x.p === "string") vals.push(x.t + "\n" + x.p); }
+          if (Array.isArray(x) && x.length > 1 && !inArr) vals.push(L(x));   // the printed line of a field's own list (L() flattens deeper ones)
+          // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, and a phase's t right above its p (each as stored: String() and cut), so those are checked joined as well
+          if (!Array.isArray(x)) {
+            const n = S(x.entity ?? x.name), f = L(x.fields ?? x.sections), T = S(x.t), P = S(x.p);
+            if (n && f) vals.push(n + ": " + f);
+            if (T && P) vals.push(T + "\n" + P, T.slice(0, 120) + "\n" + P.slice(0, 3000));
+          }
           // an array inside a list field is stored as String(item) ("a,b"); checked once at the first level (String() flattens deeper ones)
           if (Array.isArray(x) && !inArr) for (const y of x) if (Array.isArray(y)) vals.push(asStr(y));
           for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y, Array.isArray(x) ? key : k, Array.isArray(x)); }
