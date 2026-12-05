@@ -378,6 +378,8 @@ const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
 // a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
 const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
+// an internal port anywhere in the value as a standalone number keeps every loopback name strict (goldfish round 18)
+const anyInternalPort = (t) => [...t.matchAll(/(?<![\w.])(\d{4,5})\b/g)].some((m) => INTERNAL_PORTS.has(m[1]));
 // A dev name is neutralized only when the characters on both sides come from a short ASCII list. Anything else (letters or
 // digits in any script, marks, entities, %, \, look-alike dots such as U+3002 / U+FF61) keeps the strict rule, so an unknown
 // separator can never glue a dev name to an outside host.
@@ -413,23 +415,26 @@ const UNSAFE_CODE = [
   /\bon[a-z]{3,20}\s*=(?!\s*\{\s*[A-Za-z_$][\w$.]*\s*\}(?=[\s\/>]|$))/i,
   /<\s*\/?\s*(?:script|base|meta|form|i?frame|object|embed|link|style|svg|math|img|image|a|video|audio|source|track|template|portal|applet)\b/i,
   /url\s*\(|@import|\b(?:javascript|vbscript|data)\s*:/i,
-  /(?:^|[^:\w\/\\])[\/\\]{2}[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
+  /(?:^|[^:\w\/\\])[\/\\]{2}(?:[^\s\/\\"'<>@]*@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
   /\b(?:https?|ftps?|wss?):(?![\/\\])[a-z0-9-]+\.[a-z]/i,
   /image-set\s*\(/i,
   /\b[a-z][a-z0-9+.-]{0,63}:(?:\/(?!\/)|\\)/i,
 ];
 // also read with JS string escapes undone ("\\x2f\\x2fhost", "/\\\\host" in code), since kits are code
-const unJs = (t) => t.replace(/\\x([0-9a-f]{2})|\\u\{?([0-9a-f]{4,5})\}?|\\(.)/gi, (m, x, u, c) => (x || u ? String.fromCodePoint(parseInt(x || u, 16)) : c));
+const unJs = (t) => t.replace(/\\x([0-9a-f]{2})|\\u\{?([0-9a-f]{4,5})\}?|\\(.)/gi, (m, x, u, c) => (x || u ? String.fromCodePoint(parseInt(x || u, 16)) : { n: "\n", t: "\t", r: "\r" }[c] ?? c));
 // and with numeric HTML entities decoded (&#x2F;&#x2F;host becomes //host inside an attribute)
-const unEnt = (t) => t.replace(/&#(x[0-9a-f]{1,6}|\d{1,7});?/gi, (m, n) => { const c = n[0] === "x" || n[0] === "X" ? parseInt(n.slice(1), 16) : Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : m; });
+const unEnt = (t) => t.replace(/&#(x[0-9a-f]{1,6}|\d{1,7});?/gi, (m, n) => { const c = n[0] === "x" || n[0] === "X" ? parseInt(n.slice(1), 16) : Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : m; }).replace(/&(sol|bsol|period|colon|commat);/gi, (m, n) => ({ sol: "/", bsol: "\\", period: ".", colon: ":", commat: "@" })[n.toLowerCase()]);
 // a same-site path ("/x", not "//" or "/\\") or a JSX {name} in src/href/action/url() cannot load an outside host, so it is dropped
 // before the checks; the tag itself (<img, <Image, <a, <form, and their closing tags) then counts only through the attributes left
-const REL = String.raw`\/(?![\/\\])[\w\-./]*`;
+// "/x", "#pricing", "logo.svg", "./a/b": no scheme and no "//", so a browser resolves it on this site
+const REL = String.raw`(?:\/(?![\/\\])|#|\.{0,2}\/?(?=[\w#]))[\w\-./#]*`;
 const sameSite = (t) => t
   .replace(new RegExp(String.raw`\b(?:src|href|action)\s*=\s*(?:(["'])${REL}\1|\{\s*[A-Za-z_$][\w$.]*\s*\})`, "gi"), " ")
   .replace(new RegExp(String.raw`url\(\s*(["']?)${REL}\1\s*\)`, "gi"), " ")
   .replace(/<\s*\/?\s*(?=(?:img|image|a|form)\b)/gi, " ");
-const outbound = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => [UNSAFE_CODE[4], UNSAFE_CODE[5], UNSAFE_CODE[7]].some((rx) => rx.test(s)));
+// browsers drop tabs and line breaks inside a URL and read U+3002 / U+FF0E / U+FF61 as a dot, so those copies are checked too
+const outbound = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].flatMap((s) => { s = s.replace(/[\u3002\uFF0E\uFF61]/g, "."); return [s, s.replace(/[\t\n\r]/g, "")]; })
+  .some((s) => [UNSAFE_CODE[4], UNSAFE_CODE[5], UNSAFE_CODE[7]].some((rx) => rx.test(s)));
 export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s) => UNSAFE_CODE.some((rx) => rx.test(sameSite(s))));
 // What the callers store: they read the text from the first { to the last } with JSON.parse, else with rvLooseJson (worker.js:
 // inside strings a raw CR is dropped and raw newlines/tabs become escapes, trailing commas go). This returns the string values
@@ -467,8 +472,10 @@ export function storedText(t) {
     try { v = JSON.parse(t.slice(a, b + 1)); } catch { try { v = looseJson(t.slice(a, b + 1)); } catch { v = undefined; } }
     if (v !== undefined) {
       const vals = [];
-      const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter((z) => typeof z === "string").join(", ") : "");
+      const prim = (z) => typeof z === "string" || typeof z === "number" || typeof z === "boolean";   // the callers store String(value)
+      const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter(prim).map(String).join(", ") : "");
       const walk = (x, key) => {
+        if (typeof x === "number" || typeof x === "boolean") x = String(x);
         if (typeof x === "string") {
           vals.push(x);
           // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
@@ -486,6 +493,8 @@ export function storedText(t) {
             vals.push(c);
           }
         } else if (x && typeof x === "object") {
+          // the pages print arrays joined with ", " (features, fields, sections), so an array is also checked as that line
+          if (Array.isArray(x) && x.length > 1) vals.push(str(x));
           // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, so those are checked joined as well
           if (!Array.isArray(x)) { const parts = [x.entity ?? x.name, x.fields ?? x.sections].map(str).filter(Boolean); if (parts.length === 2) vals.push(parts.join(": ")); }
           for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y, Array.isArray(x) ? key : k); }
@@ -502,7 +511,7 @@ export function storedText(t) {
 }
 export function neutralizeDev(t) {
   return t
-    .replace(new RegExp(`${PRE}(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)${POST}`, "gi"), (m, off, all) => (nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
+    .replace(new RegExp(`${PRE}(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)${POST}`, "gi"), (m, off, all) => (anyInternalPort(all) || nearInternalPort(all.slice(off + m.length, off + m.length + 18)) ? m : " devhost "))
     .replace(/(?<=devhost )\s*:(\d{2,5})\b/g, (m, p) => (INTERNAL_PORTS.has(p) ? m : " "))
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
     .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (/^xn--/i.test(name) || OWN.test(unleet(name).replace(/-/g, "")) ? m : name + " devsite "))
@@ -510,6 +519,9 @@ export function neutralizeDev(t) {
     .replace(/\b(process|import\.meta)\.env(?=\.[A-Za-z_$]|[\s,;:)\]}"'\x60]|$)/g, "$1 environment")   // also where a cut ends it
     .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
+    // a CSS scale ("4, 8, 12, 16, 24, 32 px") is no hidden phone: its commas become ";" so the filter does not join the numbers
+    // one greedy pass per list, unit checked after it (a lookahead for the unit made long unit-less lists quadratic)
+    .replace(/(?<![\d.])\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})+(?![\d.])(?=([ \t]*(?:px|rem|em|pt|ms|%)(?!\w))?)/gi, (m, unit) => (unit && m.split(",").length >= 3 ? m.replace(/[ \t]*,[ \t]*/g, " ; ") : m))
     // a field typed or filled with a placeholder ("password: string", "API_KEY=your-key-here") names a secret but holds none
     .replace(new RegExp(`\\b(${SECRET_NAMES})\\s*(?:=|:)\\s*["'\x60]?(?:${PLACEHOLDER})${PH_END}`, "gi"), "$1 field")
     // only the < of a short list of layout tags, plus img/a/form whose URL attributes unsafeCode has already limited to same-site paths

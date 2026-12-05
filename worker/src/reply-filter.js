@@ -395,6 +395,7 @@ function filterConfig(env) {
   return cfg;
 }
 const built = /* @__PURE__ */ new WeakMap();
+const ctxs = /* @__PURE__ */ new WeakMap();
 function filterReply(text, ctx = {}, cfg = {}) {
   const block = (rule) => ({ text: FALLBACK_TEXT, action: "block", rules: [rule] });
   try {
@@ -405,7 +406,10 @@ function filterReply(text, ctx = {}, cfg = {}) {
       b = build(cfg);
       built.set(cfg, b);
     }
-    const r = inspect(b, text, makeContext(b, ctx));
+    // the context depends only on (config, ctx): built once per ctx object, not per call (a stored copy is filtered value by value)
+    let c = ctxs.get(ctx);
+    if (!c || c.b !== b) ctxs.set(ctx, (c = { b, m: makeContext(b, ctx) }));
+    const r = inspect(b, text, c.m);
     const rules = [...new Set(r.hits.map((h) => h.rule))];
     if (Date.now() - t0 > MAX_MS) return block("R-FILTER-TIMEOUT");
     if (r.block) return { text: FALLBACK_TEXT, action: "block", rules };
