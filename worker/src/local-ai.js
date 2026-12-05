@@ -372,7 +372,9 @@ import SPEC from "./customer-ai/filter-spec.json" with { type: "json" };
 // the filter spec's own internal-port list, minus 8787 (wrangler dev's default, which kits name); a test keeps the two in step
 export const INTERNAL_PORTS = new Set((SPEC.patterns.port.source.match(/\(\?:((?:\d+\|)+\d+)\)\\b$/) || ["", ""])[1].split("|").filter((p) => p && p !== "8787"));
 const INVISIBLE = new RegExp(SPEC.normalise.invisible.source, SPEC.normalise.invisible.flags);
-const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-IP", "R-SECRET"]); // the copy still checks every non-loopback IP
+// R-PHONE-HIDDEN (like R-IP / R-PORT from joined digits) fires on the whole reply when number words anywhere join a design spacing
+// scale ("4, 8, 12, 16"); the neutralized copy re-runs the full filter on every stored value alone, so a phone hidden in one still blocks
+const DEV_RULES = new Set(["R-HOST", "R-PORT", "R-PATH", "R-HTML", "R-LINK", "R-IP", "R-SECRET", "R-PHONE-HIDDEN"]); // the copy still checks every non-loopback IP
 const PUBLIC_VENDORS = "Public AI tools a build kit may name: Anthropic, Claude, OpenAI, ChatGPT, GPT 4, GPT4, Gemini, Mistral, DeepSeek.";
 // a loopback host keeps the strict rule when an internal port follows within the 12 characters the spec's port rule allows
 const nearInternalPort = (after) => [...(after.match(/\d{2,5}/g) || [])].some((p) => INTERNAL_PORTS.has(p));
@@ -408,7 +410,7 @@ const LAYOUT_TAGS = "div|section|span|p|h[1-6]|ul|ol|li|header|footer|main|nav|a
 // tags that load, run or post, CSS url()/@import, script schemes, and links with no scheme:// (//host, https:/host, https:\host).
 const UNSAFE_CODE = [
   /\b(?:src|srcset|href|xlink:href|action|formaction|data|poster|background|content|ping|manifest|codebase|cite|style)\s*=/i,
-  /\bon[a-z]{3,20}\s*=\s*(?!\{\s*[A-Za-z_$][\w$.]*\s*\}(?=[\s\/>]|$))/i,
+  /\bon[a-z]{3,20}\s*=(?!\s*\{\s*[A-Za-z_$][\w$.]*\s*\}(?=[\s\/>]|$))/i,
   /<\s*\/?\s*(?:script|base|meta|form|i?frame|object|embed|link|style|svg|math|img|image|a|video|audio|source|track|template|portal|applet)\b/i,
   /url\s*\(|@import|\b(?:javascript|vbscript|data)\s*:/i,
   /(?:^|[^:\w\/\\])[\/\\]{2}[a-z0-9-]+(?:\.[a-z0-9-]+)+/i,
@@ -436,7 +438,12 @@ export const unsafeCode = (t) => [t, unJs(t), unEnt(t), unEnt(unJs(t))].some((s)
 // value lengths the callers cut at (worker.js kitFor, rvSane); control characters other than tab and newline are dropped
 // because a browser drops a NUL from page text, so a NUL inside a token must not hide it from the filter
 const CUT_STUB = /\b(?:on[a-z]{3,20}|src|href|action)\s*=\s*(?:["']\/?(?![\/\\])[\w\-./]*|\{\s*[A-Za-z_$][\w$.]*)?$|url\(\s*["']?\/?(?![\/\\])[\w\-./]*$/i;
-const CUTS = [8000, 4000, 3000, 300, 200, 120, 80, 60, 40, 20];
+// the length each stored field is cut to (worker.js rvSane: what/verdict_reason/style 300, kind 20, prompt 4000; kitFor: phase t 120,
+// p 3000, design_md 8000); other fields are stored whole, so they get no cut copy (a cut ".env.lo" of an uncut field is no file)
+const CUT_AT = { what: 300, verdict_reason: 300, style: 300, kind: 20, prompt: 4000, t: 120, p: 3000, design_md: 8000 };
+// units of the stored copy are joined with this record separator (clean() strips it from every value, so no value contains it);
+// filterChunks filters each unit on its own, so number words or digits in one value never combine with another's
+const UNIT = "\n\x1E\n";
 const clean = (t) => t.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
 function looseJson(t) {
   let o = "", q = false, e = false;
@@ -461,12 +468,12 @@ export function storedText(t) {
     if (v !== undefined) {
       const vals = [];
       const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter((z) => typeof z === "string").join(", ") : "");
-      const walk = (x) => {
+      const walk = (x, key) => {
         if (typeof x === "string") {
           vals.push(x);
           // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
           // botornah.co), so every cut the callers can store is checked as it will be stored
-          for (const L of CUTS) {
+          for (const L of CUT_AT[key] ? [CUT_AT[key]] : []) {
             if (x.length <= L) continue;
             let c = x.slice(0, L);
             // a loopback link cut in its host ("http://localh") was checked whole; its stub can name no outside host
@@ -479,15 +486,15 @@ export function storedText(t) {
             vals.push(c);
           }
         } else if (x && typeof x === "object") {
-          // kitText prints an object's string fields on one line ("- entity: fields"), so they are checked together as well
-          if (!Array.isArray(x)) { const parts = Object.values(x).map(str).filter(Boolean); vals.push(parts.join(": "), parts.reverse().join(": ")); }
-          for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y); }
+          // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, so those are checked joined as well
+          if (!Array.isArray(x)) { const parts = [x.entity ?? x.name, x.fields ?? x.sections].map(str).filter(Boolean); if (parts.length === 2) vals.push(parts.join(": ")); }
+          for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y, Array.isArray(x) ? key : k); }
         }
       };
       walk(v);
       // every string literal as written, decoded: a duplicate key's earlier value never reaches the parsed object
       for (const m of t.slice(a, b + 1).matchAll(/"(?:[^"\\\n]|\\.)*"/g)) { try { vals.push(JSON.parse(m[0])); } catch { /* the parsed values above already cover it */ } }
-      return clean([t.slice(0, a), ...vals, t.slice(b + 1)].join("\n"));
+      return [t.slice(0, a), ...vals, t.slice(b + 1)].map(clean).join(UNIT);
     }
   }
   const E = { b: "\b", f: "\f", n: "\n", r: "", t: "\t" };
@@ -500,7 +507,7 @@ export function neutralizeDev(t) {
     // one-label *.pages.dev hosts only (invoicer.pages.dev); every *.workers.dev host names an account and keeps the strict rule
     .replace(new RegExp(`${PRE}([a-z0-9-]+)\\.pages\\.dev${POST}`, "gi"), (m, name) => (/^xn--/i.test(name) || OWN.test(unleet(name).replace(/-/g, "")) ? m : name + " devsite "))
     // process.env.X / import.meta.env.X read environment values in code; they are no file
-    .replace(/\b(process|import\.meta)\.env(?=\.[A-Za-z_$]|\n|$)/g, "$1 environment")   // also where a cut ends it
+    .replace(/\b(process|import\.meta)\.env(?=\.[A-Za-z_$]|[\s,;:)\]}"'\x60]|$)/g, "$1 environment")   // also where a cut ends it
     .replace(new RegExp(`${PRE}\\.env(?:\\.(?:local|development|production|test|example))?${POST}`, "gi"), " envfile ")
     .replace(new RegExp(`${PRE}wrangler\\.toml${POST}`, "gi"), " wranglerfile ")
     // a field typed or filled with a placeholder ("password: string", "API_KEY=your-key-here") names a secret but holds none
@@ -523,14 +530,17 @@ function guardResult(env, r, w, kind) {
 // chunks under the filter's size limit. A single line over the limit still blocks (R-LONG); the raw text is checked whole.
 const MAX_INSPECT = SPEC.normalise.max_inspect;
 function filterChunks(t, ctx, cfg) {
-  if (t.length <= MAX_INSPECT) return filterReply(t, ctx, cfg);
+  if (t.length <= MAX_INSPECT && !t.includes("\x1E")) return filterReply(t, ctx, cfg);
   const chunks = [];
-  let c = "";
-  for (const line of t.split("\n")) {
-    if (c && c.length + 1 + line.length > MAX_INSPECT) { chunks.push(c); c = line; } else c = c ? c + "\n" + line : line;
+  for (const unit of t.split("\x1E")) {
+    let c = "";
+    for (const line of unit.split("\n")) {
+      if (c && c.length + 1 + line.length > MAX_INSPECT) { chunks.push(c); c = line; } else c = c ? c + "\n" + line : line;
+    }
+    if (c.trim()) chunks.push(c);
   }
-  chunks.push(c);
-  const rs = chunks.map((x) => filterReply(x, ctx, cfg));
+  if (!chunks.length) return filterReply("", ctx, cfg);
+  const rs = [...new Set(chunks)].map((x) => filterReply(x, ctx, cfg));   // identical units give identical verdicts
   return { action: rs.some((x) => x.action === "block") ? "block" : rs.some((x) => x.action === "redact") ? "redact" : "pass", rules: [...new Set(rs.flatMap((x) => x.rules))], text: t };
 }
 function guardInner(env, r, w, kind) {
@@ -542,11 +552,10 @@ function guardInner(env, r, w, kind) {
   const stored = text.length > MAX_INSPECT ? text : storedText(text);   // an over-long reply blocks on its own (R-LONG)
   const forms = stored === text ? [text] : [text, stored];
   const fs = forms.map((t, i) => (i ? filterChunks : filterReply)(t, ctx, cfg));   // the raw text is never split
-  // a link with no scheme:// (//host, https:host, \\host, entity or JS-escaped) passes the strict filter, so every reply is checked for one
-  if (fs.every((f) => f.action === "pass")) {
-    if (![stored, stored.normalize("NFKC").replace(INVISIBLE, "")].some(outbound)) return r;
-    fs[0] = { action: "block", rules: ["R-LOAD"], text: SPEC.fallback };
-  }
+  // a link with no scheme:// (//host, https:host, \\host, entity or JS-escaped) passes the strict filter, so every reply is checked for
+  // one first: a redaction elsewhere in the reply must not keep it (goldfish round 17)
+  if ([stored, stored.normalize("NFKC").replace(INVISIBLE, "")].some(outbound)) fs[0] = { action: "block", rules: ["R-LOAD"], text: SPEC.fallback };
+  else if (fs.every((f) => f.action === "pass")) return r;
   // Tool mode keeps the original only when, in every form, every rule that fired is a dev-content rule, the port rule found no port
   // but 8787 (wrangler dev) and every link is loopback; and the stored text (unsafeCode reads it there: raw JSON escapes such as
   // ":\n" are not code) loads or sends nothing and, with the dev names neutralized, passes the full filter as written and in the
