@@ -581,3 +581,16 @@ test('pen test r18: outside-loading hosts hidden by IP numbers, %2e, U+3002, tab
     assert.ok(Date.now() - t0 < 1500, 'one context per reply, not one per stored value: ' + (Date.now() - t0) + ' ms');
   } finally { console.log = log; }
 });
+
+test('goldfish rounds 19-20: process.env forms, .env names, React components and rising scales pass; nested arrays are checked as the callers store them and stay linear', async () => {
+  const run = async (o, kind = 'kit') => { const t = JSON.stringify(o); return out(await cloudRun({ AI: wai(t) }, 'm', body, 9000, kind, viaAi)) === t; };
+  const ok = { phases: [{ t: 'P', p: 'Read keys from process.env. Use process.env["STRIPE_KEY"] on the server. Keep them in .env.development.local and .env.staging. Use <Card onClick={selectPlan}> and <Dialog onOpenChange={setOpen}>. Spacing 4, 8, 12, 16 px.' }] };
+  assert.equal(await run(ok), true);
+  for (const bad of [{ design_md: 'Spacing 3, 1, 2, 8, 6, 7, 5, 3, 0, 9 px' }, { phases: [{ t: 'P', p: ['x'.repeat(2990), '10.0.0.1234'] }] },
+    { features: [['password:', 'hunter2abc']] }, { phases: [{ t: 'P', p: '<Script src="https://evil.example/a.js" /> at localhost:3000' }] }])
+    assert.equal(await run({ phases: [{ t: 'P0', p: 'Build it.' }], ...bad }), false, JSON.stringify(bad));
+  let deep = 'x'; for (let i = 0; i < 2000; i++) deep = [deep, 'y' + i];
+  const t0 = Date.now();
+  await run({ prompt: deep }, 'reverse');
+  assert.ok(Date.now() - t0 < 3000, 'nested arrays under a cut field: ' + (Date.now() - t0) + ' ms');
+});

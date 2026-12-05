@@ -492,9 +492,10 @@ export function storedText(t) {
       const vals = [];
       const prim = (z) => typeof z === "string" || typeof z === "number" || typeof z === "boolean";   // the callers store String(value)
       const str = (y) => (typeof y === "string" ? y : Array.isArray(y) ? y.filter(prim).map(String).join(", ") : "");
-      const walk = (x, key) => {
+      const asStr = (a) => a.flat(Infinity).join(",");   // = String(a), linear (String() of a deeply nested array is quadratic in V8)
+      const walk = (x, key, inArr) => {   // inArr: x sits inside an array (String() of the field's own array already covers it)
         if (typeof x === "number" || typeof x === "boolean") x = String(x);
-        if (Array.isArray(x) && CUT_AT[key]) walk(String(x), key);   // kitFor/rvSane String() an array where a string belongs, then cut it
+        if (Array.isArray(x) && CUT_AT[key] && !inArr) walk(asStr(x), key, true);   // kitFor/rvSane String() an array where a string belongs, then cut it
         if (typeof x === "string") {
           vals.push(x);
           // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
@@ -516,7 +517,9 @@ export function storedText(t) {
           if (Array.isArray(x) && x.length > 1) vals.push(str(x));
           // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, and a phase's t right above its p, so those are checked joined as well
           if (!Array.isArray(x)) { const parts = [x.entity ?? x.name, x.fields ?? x.sections].map(str).filter(Boolean); if (parts.length === 2) vals.push(parts.join(": ")); if (typeof x.t === "string" && typeof x.p === "string") vals.push(x.t + "\n" + x.p); }
-          for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y, Array.isArray(x) ? key : k); }
+          // an array inside a list field is stored as String(item) ("a,b"); checked once at the first level (String() flattens deeper ones)
+          if (Array.isArray(x) && !inArr) for (const y of x) if (Array.isArray(y)) vals.push(asStr(y));
+          for (const [k, y] of Object.entries(x)) { if (!Array.isArray(x)) vals.push(k); walk(y, Array.isArray(x) ? key : k, Array.isArray(x)); }
         }
       };
       walk(v);
@@ -545,7 +548,7 @@ export function neutralizeDev(t) {
     .replace(new RegExp(`\\b(${SECRET_NAMES})\\s*(?:=|:)\\s*["'\x60]?(?:${PLACEHOLDER})${PH_END}`, "gi"), "$1 field")
     // only the < of a short list of layout tags, plus img/a/form whose URL attributes unsafeCode has already limited to same-site paths
     .replace(new RegExp(`(?<!<)<(?=\\/?(?:${LAYOUT_TAGS}|${LINK_TAGS})(?:\\s|\\/?>))`, "gi"), " ")
-    // a React component (<Card onClick={selectPlan}>): PascalCase, case-sensitive; unsafeCode still blocks <Link, <Form, <Script, URL attributes
+    // a React component (<Card onClick={selectPlan}>): PascalCase, case-sensitive; unsafeCode still blocks <Link, <Script, <Iframe and URL attributes (<Form only through its action)
     .replace(/(?<!<)<(?=\/?[A-Z][A-Za-z0-9]*(?:\.[A-Z][A-Za-z0-9]*)?(?:\s|\/?>))/g, " ");
 }
 
