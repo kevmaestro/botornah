@@ -466,6 +466,8 @@ const CUT_STUB = /\b(?:on[a-z]{3,20}|src|href|action)\s*=\s*(?:["']\/?(?![\/\\])
 const CUT_AT = { what: 300, verdict_reason: 300, style: 300, kind: 20, prompt: 4000, t: 120, p: 3000, design_md: 8000 };
 // fields the callers store as String(value): an array there is String()'d whole (name and entity are kept uncut)
 const AS_STRING = new Set([...Object.keys(CUT_AT), "name", "entity"]);
+// the item limits the callers keep on lists (rvSane drops empty features/pages before keeping 10; kitFor keeps 12 sections, 16 fields, 20 checklist items)
+const LIST_CAP = { features: [10, true], pages: [10, true], sections: [12], fields: [16], checklist: [20] };
 // units of the stored copy are joined with this record separator (clean() strips it from every value, so no value contains it);
 // filterChunks filters each unit on its own, so number words or digits in one value never combine with another's
 const UNIT = "\n\x1E\n";
@@ -509,6 +511,8 @@ export function storedText(t) {
       const one = (e) => (Array.isArray(e) ? asStr(e) : e && typeof e === "object" ? "[object Object]" : String(e));   // String(item), as .map(String) stores it
       const S = (y) => (y == null || y === "" ? "" : one(y));   // a field the callers store as String(value || "")
       const L = (y) => (Array.isArray(y) ? y.map(one).join(", ") : "");   // a list the pages print joined with ", "
+      // the same line as the callers keep it (cut to their item limit), so words the limit splits off cannot hide what the kept items spell
+      const Lc = (y, key) => { const c = LIST_CAP[key]; if (!c || !Array.isArray(y)) return ""; const a = y.map(one); return (c[1] ? a.filter(Boolean) : a).slice(0, c[0]).join(", "); };
       const walk = (x, key, inArr) => {   // inArr: x sits inside an array (String() of the field's own array already covers it)
         if (typeof x === "number" || typeof x === "boolean") x = String(x);
         // kitFor/rvSane String() any array where a string belongs (what, name, entity, t, p ...), then cut it
@@ -531,11 +535,15 @@ export function storedText(t) {
           }
         } else if (x && typeof x === "object") {
           // the pages print arrays joined with ", " (features, fields, sections), so an array is also checked as that line
-          if (Array.isArray(x) && x.length > 1 && !inArr) vals.push(L(x));   // the printed line of a field's own list (L() flattens deeper ones)
+          if (Array.isArray(x) && x.length > 1 && !inArr) vals.push(L(x), Lc(x, key));   // the printed line of a field's own list (L() flattens deeper ones)
           // kitText prints "- entity: fields" and "- name: sections" on one line, in that order, and a phase's t right above its p (each as stored: String() and cut), so those are checked joined as well
           if (!Array.isArray(x)) {
-            const n = S(x.entity ?? x.name), f = L(x.fields ?? x.sections), T = S(x.t), P = S(x.p);
-            if (n && f) vals.push(n + ": " + f);
+            // each pair on its own (an extra entity/fields key on a page must not replace its name/sections line)
+            for (const [nk, fk] of [["name", "sections"], ["entity", "fields"]]) {
+              const n = S(x[nk]), f = L(x[fk]);
+              if (n && f) vals.push(n + ": " + f, n + ": " + Lc(x[fk], fk));
+            }
+            const T = S(x.t), P = S(x.p);
             if (T && P) vals.push(T + "\n" + P, T.slice(0, 120) + "\n" + P.slice(0, 3000));
           }
           // an array inside a list field is stored as String(item) ("a,b"); checked once at the first level (String() flattens deeper ones)

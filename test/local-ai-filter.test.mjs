@@ -609,3 +609,13 @@ test('goldfish round 21: String(array) mirrored exactly (empty items keep their 
   assert.equal(await run({ phases: [{ t: 'P0', p: 'Build it.' }], design_md: deep }), false, 'an internal IP at the bottom of a nested cut field blocks');
   assert.ok(Date.now() - t0 < 3000, 'nested cut field: ' + (Date.now() - t0) + ' ms');
 });
+
+test('goldfish round 22: page name/sections checked even with extra entity/fields keys; lists checked as the callers cut them to their item limit', async () => {
+  const run = async (o, kind = 'kit') => { const t = JSON.stringify(o); return out(await cloudRun({ AI: wai(t) }, 'm', body, 9000, kind, viaAi)) === t; };
+  const base = { phases: [{ t: 'P0', p: 'Build it.' }] };
+  for (const pg of [{ name: 'password', sections: ['hunter2abc'], entity: '' }, { name: 'password', sections: ['hunter2abc'], entity: 'Home', fields: ['x'] }, { name: 'server', sections: ['11434'], entity: '' }])
+    assert.equal(await run({ ...base, pages: [pg] }), false, JSON.stringify(pg));
+  const sections = ['Hero', 'Intro', 'About', 'Team', 'Pricing', 'Plans', 'FAQ', 'Blog', 'Footer', 'five five five', 'two three four', 'five six seven eight'];
+  assert.equal(await run({ ...base, pages: [{ name: 'Home', sections: [...sections, 'nine'] }] }), false, '13 sections: the kept 12 spell a phone, the 13th hides it');
+  assert.equal(await run({ ...base, pages: [{ name: 'Home', sections: ['Hero', 'Pricing', 'FAQ'] }], data: [{ entity: 'User', fields: ['email: string'] }] }), true);
+});
