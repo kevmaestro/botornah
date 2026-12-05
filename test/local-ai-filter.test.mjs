@@ -619,3 +619,11 @@ test('goldfish round 22: page name/sections checked even with extra entity/field
   assert.equal(await run({ ...base, pages: [{ name: 'Home', sections: [...sections, 'nine'] }] }), false, '13 sections: the kept 12 spell a phone, the 13th hides it');
   assert.equal(await run({ ...base, pages: [{ name: 'Home', sections: ['Hero', 'Pricing', 'FAQ'] }], data: [{ entity: 'User', fields: ['email: string'] }] }), true);
 });
+
+test('pen test final: a phone split by newlines or tabs is checked as the page shows it (one space)', async () => {
+  const run = async (o, kind = 'reverse') => { const t = JSON.stringify(o); return out(await cloudRun({ AI: wai(t) }, 'm', body, 9000, kind, viaAi)) === t; };
+  const pad = 'Build the page with a clean layout and a short form. '.repeat(6);
+  for (const what of ['Support line 415\n555\n0199 any time', 'Support line 415\t555\t0199 any time'])
+    assert.equal(await run({ what, prompt: pad }), false, JSON.stringify(what));
+  assert.equal(await run({ what: 'A booking site\nwith a quote form', prompt: pad }), true);
+});

@@ -519,6 +519,9 @@ export function storedText(t) {
         if (Array.isArray(x) && !inArr && AS_STRING.has(key)) walk(asStr(x), key, true);
         if (typeof x === "string") {
           vals.push(x);
+          // the pages show values in <p>/<li>/<h3> (and the prompt tease joins its words with " "), where a browser shows any run of
+          // whitespace as one space: "415\n555\n0199" reads as a phone there, so the value is also checked as shown
+          if (/[\t\n\r\f\v]/.test(x)) vals.push(x.replace(/\s+/g, " "));
           // the callers cut values at these lengths, and a cut can make a new match (10.0.0.1234 -> 10.0.0.123, botornah.com ->
           // botornah.co), so every cut the callers can store is checked as it will be stored
           for (const L of CUT_AT[key] ? [CUT_AT[key]] : []) {
