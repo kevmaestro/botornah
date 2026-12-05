@@ -636,3 +636,11 @@ test('goldfish round 24: a line-split phone ending at a cut blocks; <pre> fields
   const kit = { phases: [{ t: 'P0', p: 'Build it.' }, { t: 'P1', p: 'Seed products with prices\n129\n349\n1299' }], design_md: '## Breakpoints\n640\n768\n1024\n1280\nContainer widths\n320\n768\n1024\n1440' };
   assert.equal(await run(kit, 'kit'), true, 'breakpoints and prices on their own lines in <pre> fields');
 });
+
+test('goldfish round 25: <pre> fields still collapse tabs and space runs on a line; flowing fields collapse runs of 2+ spaces', async () => {
+  const run = async (o, kind = 'kit') => { const t = JSON.stringify(o); return out(await cloudRun({ AI: wai(t) }, 'm', body, 9000, kind, viaAi)) === t; };
+  const base = { phases: [{ t: 'P0', p: 'Build it.' }] };
+  for (const bad of [{ phases: [{ t: 'P0', p: 'Call 415\t555\t0199 first.' }] }, { design_md: 'Support 415\f555\v0199' }, { checklist: ['Call 415  555  0199'] }])
+    assert.equal(await run({ ...base, ...bad }), false, JSON.stringify(bad));
+  assert.equal(await run({ ...base, design_md: '## Breakpoints\n640\n768\n1024\n1280' }), true);
+});
